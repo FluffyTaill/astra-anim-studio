@@ -217,10 +217,29 @@ var tempoOf = (a) => Number(a.bpm) || Number(a.bpmAuto) || 120;
 // for as long as the music played.)
 var BAND_TEMPO = { slow: 80, mid: 115, fast: 150 };
 var bandClip = (a, band) => `as_${a.id}__${band}`;
+// A dance sped up past a quarter or slowed past a fifth stops looking like itself (and a tempo
+// measured a little wrong makes it worse): out of that range it plays at its own pace.
+var BAND_RATE = [0.8, 1.25];
 function bandRate(a, band) {
   const t = tempoOf(a), want = BAND_TEMPO[band] || 115;
   const at = [t / 2, t, t * 2].reduce((x, y) => (Math.abs(Math.log(y / want)) < Math.abs(Math.log(x / want)) ? y : x));
-  return Math.max(0.6, Math.min(1.6, want / at));
+  const r = want / at;
+  return r < BAND_RATE[0] || r > BAND_RATE[1] ? 1 : r;
+}
+
+// The dance states' switch interval: the one set on the page, but never shorter than the longest
+// studio dance takes to play — `reroll_secs` cuts a dance mid-way (a one-minute dance was danced for
+// twenty seconds). Her own dances play once and pick the next themselves, so they lose nothing.
+function danceReroll(db, now) {
+  const [lo, hi] = db.reroll || [20, 35];
+  let longest = 0;
+  for (const a of now.filter((x) => BANDS.some((b) => x.music?.[b]))) {
+    const slowest = Math.min(...BANDS.filter((b) => a.music?.[b]).map((b) => (db.beatSync !== false ? bandRate(a, b) : 1)));
+    longest = Math.max(longest, (Number(a.duration) || 0) / ((Number(a.speed) || 1) * slowest));
+  }
+  const need = Math.min(100, Math.ceil(longest) + 1);
+  const l = Math.max(lo, need);
+  return [l, Math.max(hi, l + 10)];
 }
 function danceVariant(st, a, band, sync) {
   return [`[[states.${st}.variants]]`, `clip = ${tomlStr(sync ? bandClip(a, band) : "as_" + a.id)}`];
@@ -1101,7 +1120,7 @@ function buildToml(db, previewId, period = currentPeriod(), quietGreet = "", own
   L.push("[states.idle]", 'merge = "extend"');
   for (const a of idle) L.push("[[states.idle.variants]]", `clip = ${tomlStr("as_" + a.id)}`, `weight = ${Math.max(0.005, Number(a.idle.weight) || 0.15).toFixed(3)}`);
   L.push("", "[states.drag]", 'merge = "extend"', "");
-  const [lo, hi] = db.reroll || [20, 35];
+  const [lo, hi] = danceReroll(db, now);
   if (db.smoothDance !== false && !ownPack) L.push(...smoothDanceAddon(now, [lo, hi], sync));
   else for (const band of BANDS) {
     const list = now.filter((a) => a.music?.[band]);
@@ -1155,12 +1174,13 @@ function smoothDanceText(text, on, reroll = [20, 35]) {
     let end = lines.findIndex((l, i) => i > at && /^\s*\[/.test(l) && !l.trim().startsWith(`[[states.${name}.`));
     if (end < 0) end = lines.length;
     const isTable = (l) => /^\s*\[/.test(l);
-    let hasReroll = false, hasFade = false;
+    let hasFade = false;
     for (let i = at + 1; i < end; i++) {
       const l = lines[i];
       if (isTable(l)) break; // the state's own keys end at its first sub-table
       if (/^\s*(start|end)\s*=/.test(l)) lines[i] = SMOOTH_MARK + l;
-      if (/^\s*reroll_secs\s*=/.test(l)) hasReroll = true;
+      // her own interval gives way to the studio's, which lets the longest dance finish
+      if (/^\s*reroll_secs\s*=/.test(l)) lines[i] = SMOOTH_MARK + l;
       if (/^\s*fade\s*=/.test(l)) hasFade = true;
     }
     // a `blend` variant: the whole [[...variants]] block goes
@@ -1174,7 +1194,7 @@ function smoothDanceText(text, on, reroll = [20, 35]) {
       i = j - 1;
     }
     const add = [];
-    if (!hasReroll) add.push(`reroll_secs = [${reroll[0]}, ${reroll[1]}]${SMOOTH_ADD}`);
+    add.push(`reroll_secs = [${reroll[0]}, ${reroll[1]}]${SMOOTH_ADD}`);
     if (!hasFade) add.push(`fade = 0.9${SMOOTH_ADD}`);
     lines.splice(at + 1, 0, ...add);
   }
@@ -1462,7 +1482,8 @@ function writeBaseFx(db, previewId) {
   for (const f of files) {
     try {
       const text = import_node_fs.readFileSync(f, "utf8");
-      const next = smoothDanceText(withBaseFx(text, anims, previewId, walkMade, workKinds, db.sleep.on) || text, db.smoothDance !== false, db.reroll || [20, 35]);
+      const next = smoothDanceText(withBaseFx(text, anims, previewId, walkMade, workKinds, db.sleep.on) || text, db.smoothDance !== false,
+        danceReroll(db, anims.filter((a) => atTime(a, currentPeriod()))));
       const root = import_node_path.dirname(f);
       // her clips first, so the pack never names a file that is not there yet
       const clipDir = import_node_path.join(root, ...BASE_DIR.split("/"));
@@ -2464,8 +2485,16 @@ function workToml(kinds, text) {
 // ── the pointer: she waves when it stays over her, gets excited when it is shaken ──
 // Only states of her own pack (or studio animations put in it) are played: a studio animation from
 // the add-on would cost an avatar restart, which a pointer passing by is not worth.
-var MOUSE_DEFAULTS = { on: true, near: "hello", shake: "excited" };
-var mouse = { nearSec: 0, nextNear: 0, nextShake: 0 };
+var MOUSE_DEFAULTS = { on: true, near: "random", shake: "excited" };
+// "random": a wave, or one of the short studio animations put in her pack — a different one each time
+var MOUSE_RANDOM = "random";
+function mouseChoice(db, state) {
+  if (state !== MOUSE_RANDOM) return state;
+  const short = db.anims.filter((a) => a.base && a.enabled && (Number(a.duration) || 99) <= 6).map((a) => "as_" + a.id);
+  const all = ["hello", ...short].filter((x) => x !== mouse.last);
+  return (mouse.last = pick(all.length ? all : ["hello"]));
+}
+var mouse = { nearSec: 0, nextNear: 0, nextShake: 0, last: "" };
 
 function playableNow(db, state) {
   if (!state) return false;
@@ -2481,10 +2510,10 @@ async function mouseTick(ctx) {
   mouse.nearSec = activity.over >= 16 ? mouse.nearSec + 2 : 0;
   let state = "";
   if (activity.path > 2000 && activity.turns >= 3 && now > mouse.nextShake) {
-    state = m.shake;
+    state = mouseChoice(db, m.shake);
     mouse.nextShake = now + 60000;
   } else if (mouse.nearSec >= 4 && now > mouse.nextNear) {
-    state = m.near;
+    state = mouseChoice(db, m.near);
     mouse.nextNear = now + minutes(3, 6);
     mouse.nearSec = 0;
   }
@@ -3000,5 +3029,5 @@ export const app = plugin({
   healthCheck: () => ({ healthy: true, status: "ok" })
 });
 // for test/*.test.mjs
-export const internals = { buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf };
+export const internals = { buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf, mouseChoice };
 if (require.main === module) app.run();

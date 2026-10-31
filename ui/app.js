@@ -35,7 +35,7 @@ const I18N = {
     walkBuiltin: "Ходьба (встроенная, Quaternius)",
     mood: "Мышь и сон", mouseOn: "Реагирует на мышь",
     moodHint: "Задержишь курсор на ней пару секунд — помашет; потрясёшь мышью — оживится. Ночью, если долго ничего не трогать, зевает и засыпает стоя (Z z z над головой); тронешь мышь или клавиатуру — проснётся и потянется. Только из её собственного набора; после изменений сна — «Применить».",
-    mouseNear: "Курсор на ней", mouseShake: "Трясёшь мышью", sleepOn: "Засыпает ночью", sleepFrom: "с", sleepTo: "до", sleepAfter: "если не трогать", sleepMin: "мин", sleepTest: "▶ Уснуть",
+    mouseNear: "Курсор на ней", mouseShake: "Трясёшь мышью", mouseRandom: "— случайная: машет или короткая из набора —", sleepOn: "Засыпает ночью", sleepFrom: "с", sleepTo: "до", sleepAfter: "если не трогать", sleepMin: "мин", sleepTest: "▶ Уснуть",
     work: "Работа", workOn: "Пока Astra выполняет задачу — работает, а не танцует",
     workHint: "Когда Astra что-то делает (ищет, открывает, читает файлы, включает музыку), она перестаёт танцевать и играть случайные анимации и работает: в руках голографическое окно под задачу — браузер, папки, окно программы или плеер; для остального — клавиатура. Когда задача закончена — снова стоит, танцует под музыку. Нужен свой набор персонажа; после изменений — «Применить».",
     workKinds: { browser: "Браузер — поиск, ссылки", files: "Папки — файлы", app: "Окно программы — запуск, клики, команды", music: "Плеер — музыка", video: "Видео — YouTube, Twitch, плееры", code: "Код — GitHub, редакторы кода" },
@@ -117,7 +117,7 @@ const I18N = {
     walkBuiltin: "Walk (built in, Quaternius)",
     mood: "Pointer and sleep", mouseOn: "Reacts to the pointer",
     moodHint: "Hold the pointer over her for a couple of seconds and she waves; shake the mouse and she perks up. At night, when nothing is touched for a while, she yawns and dozes off standing (Z z z over her head); touch the mouse or the keyboard and she wakes up and stretches. Her own pack's states only; after changing sleep — Apply.",
-    mouseNear: "Pointer over her", mouseShake: "Mouse shaken", sleepOn: "Falls asleep at night", sleepFrom: "from", sleepTo: "to", sleepAfter: "when untouched for", sleepMin: "min", sleepTest: "▶ Sleep",
+    mouseNear: "Pointer over her", mouseShake: "Mouse shaken", mouseRandom: "— random: a wave or a short one from her pack —", sleepOn: "Falls asleep at night", sleepFrom: "from", sleepTo: "to", sleepAfter: "when untouched for", sleepMin: "min", sleepTest: "▶ Sleep",
     work: "Work", workOn: "While Astra carries out a task — she works instead of dancing",
     workHint: "While Astra does something (searches, opens, reads files, plays music), she stops dancing and playing random animations and works: a holographic window for the task in her hands — a browser, folders, an app window or a player; a keyboard for the rest. When the task is done she stands again and dances to the music. Needs the character's own pack; after changes — Apply.",
     workKinds: { browser: "Browser — search, links", files: "Folders — files", app: "App window — launching, clicks, commands", music: "Player — music", video: "Video — YouTube, Twitch, players", code: "Code — GitHub, code editors" },
@@ -494,7 +494,7 @@ function moodCard() {
   // what she can play right away: a state of her own pack, or a studio animation put in it
   const select = (k) => {
     const own = ["hello", "excited", "shy", "clap", "peace", "kiss", "laugh", "celebrate"];
-    const opts = [["", T("lifeNone")], ...own.map((x) => [x, `${x} (${T("lifeOwn")})`]), ...st.anims.filter((a) => a.base).map((a) => [`as_${a.id}`, a.title])];
+    const opts = [["random", T("mouseRandom")], ["", T("lifeNone")], ...own.map((x) => [x, `${x} (${T("lifeOwn")})`]), ...st.anims.filter((a) => a.base).map((a) => [`as_${a.id}`, a.title])];
     if (M[k] && !opts.some(([v]) => v === M[k])) opts.push([M[k], M[k]]);
     return `<select class="text" style="width:auto;min-width:180px" onchange="setMouse({${k}: this.value})">
       ${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === (M[k] ?? "") ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`;

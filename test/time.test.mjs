@@ -347,11 +347,12 @@ test("dances to the beat: a copy of each dance per band at the band's octave of 
   assert.ok(!t.includes("blend =") && !t.includes("[parameters]"));
   assert.ok(t.includes('[[states.dance_mid.variants]]\nclip = "as_fast_one__mid"'));
   assert.ok(t.includes('[[states.dance_mid.variants]]\nclip = "as_slowish__mid"'));
-  // 157: double time in the slow band (78.5 → 80), itself in mid (157 → 115) and fast (157 → 150)
+  // 157: double time in the slow band (78.5 → 80) and itself in fast (157 → 150); within ×0.8–1.25 only —
+  // mid (157 → 115 = ×0.73) and 85 in mid (×1.35) would stop looking like themselves: their own pace
   assert.equal(speedOf("as_fast_one__slow"), Number((80 / 78.5).toFixed(3)));
-  assert.equal(speedOf("as_fast_one__mid"), Number((115 / 157).toFixed(3)));
   assert.equal(speedOf("as_fast_one__fast"), Number((150 / 157).toFixed(3)));
-  assert.equal(speedOf("as_slowish__mid"), Number((115 / 85).toFixed(3)));
+  assert.equal(speedOf("as_fast_one__mid"), 1);
+  assert.equal(speedOf("as_slowish__mid"), 1);
   // no tempo found: 120
   assert.equal(speedOf("as_unknown__fast"), Number((150 / 120).toFixed(3)));
   // only the bands a dance is ticked for get a copy
@@ -359,6 +360,24 @@ test("dances to the beat: a copy of each dance per band at the band's octave of 
   // off: plain clips as before
   const off = build({ ...db, beatSync: false }, undefined, "day", "", true);
   assert.ok(!off.includes("__mid") && off.includes('[[states.dance_mid.variants]]\nclip = "as_slowish"'));
+});
+
+test("dance switch: never before the longest studio dance has played, her own interval kept as a comment", () => {
+  const { danceReroll, smoothDanceText } = internals;
+  const dance = (id, duration, music, speed = 1) => ({ ...anim(id, undefined), duration, speed, bpmAuto: 0, music });
+  // a 60 s dance, slowest at its own pace (120 → mid 115 is ×0.96)
+  const db = { beatSync: true, reroll: [20, 35] };
+  const [lo, hi] = danceReroll(db, [dance("long", 60, { slow: false, mid: true, fast: false }), dance("short", 8, { slow: false, mid: false, fast: true })]);
+  assert.equal(lo, Math.ceil(60 / (115 / 120)) + 1);
+  assert.equal(hi, lo + 10);
+  // short dances only: the page's interval
+  assert.deepEqual(danceReroll(db, [dance("short", 8, { slow: false, mid: false, fast: true })]), [20, 35]);
+  // never past 100 s
+  assert.equal(danceReroll(db, [dance("huge", 400, { slow: true, mid: false, fast: false })])[0], 100);
+  const pack = "[states.dance_mid]\npick = \"random\"\nreroll_secs = [20, 35]   # её\n[[states.dance_mid.variants]]\nclip = \"x\"\n";
+  const t = smoothDanceText(pack, true, [64, 74]);
+  assert.ok(t.includes("# anim-studio smooth: reroll_secs = [20, 35]   # её") && t.includes("reroll_secs = [64, 74]   # anim-studio smooth"));
+  assert.equal(smoothDanceText(t, false), pack.replace(/\n$/, "\n"));
 });
 
 test("walks: the built-in walk turns ±90° by side, a studio walk has a clip of its own per side, the peek goes back to idle", () => {
@@ -451,4 +470,19 @@ test("work by site and program, a nod when done; sleep: yawn in, stretch out, he
   // night across midnight, and within one day
   assert.ok(nightNow({ from: 23, to: 6 }, 1) && nightNow({ from: 23, to: 6 }, 23) && !nightNow({ from: 23, to: 6 }, 12));
   assert.ok(nightNow({ from: 1, to: 5 }, 3) && !nightNow({ from: 1, to: 5 }, 6));
+});
+
+test("pointer: 'random' picks a wave or a short animation of her pack, never the same twice running", () => {
+  const { mouseChoice } = internals;
+  const db = { anims: [{ id: "lively_heart", base: true, enabled: true, duration: 3.4 }, { id: "long_dance", base: true, enabled: true, duration: 30 }, { id: "addon_only", enabled: true, duration: 3 }] };
+  const seen = new Set();
+  let prev = "";
+  for (let i = 0; i < 40; i++) {
+    const s = mouseChoice(db, "random");
+    assert.notEqual(s, prev);
+    seen.add(s);
+    prev = s;
+  }
+  assert.deepEqual([...seen].sort(), ["as_lively_heart", "hello"]);
+  assert.equal(mouseChoice(db, "excited"), "excited");
 });
