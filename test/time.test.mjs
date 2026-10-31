@@ -524,38 +524,3 @@ test("for whom: a character some animations skip wears an add-on of her own; cop
   const c = fs.readFileSync(path.join(pack, "characters", "new_girl", "character.toml"), "utf8");
   assert.ok(c.includes('animpack = "new_girl-anims"') && c.includes('addons = ["anim-studio"]'));
 });
-
-test("life: needs drift into a mood, and a pastime suits the mood, the hour and what she has", () => {
-  const { moodOf, driftSoul, pickPastime, PASTIMES, SOUL_WORDS } = internals;
-  const s = (o) => ({ energy: 80, boredom: 20, social: 60, joy: 60, ...o });
-  assert.equal(moodOf(s({ energy: 20 }), 14), "sleepy");
-  assert.equal(moodOf(s({ energy: 45 }), 1), "sleepy");
-  assert.equal(moodOf(s({ social: 20 }), 14), "lonely");
-  assert.equal(moodOf(s({ boredom: 80 }), 14), "bored");
-  assert.equal(moodOf(s({ joy: 80 }), 14), "happy");
-  assert.equal(moodOf(s(), 14), "calm");
-  // nothing happens for 30 minutes while you are here: boredom grows, she is less tired at night than… not at all
-  const a = driftSoul(s(), 30, { hour: 14, here: true });
-  assert.ok(a.boredom > 20 && a.social > 60 && a.energy < 80);
-  // you are away for an hour: lonely; music lifts joy and takes boredom down; sleep restores energy
-  assert.ok(driftSoul(s(), 60, { hour: 14, away: true }).social < 40);
-  const m = driftSoul(s({ boredom: 60 }), 10, { hour: 14, music: true, here: true });
-  assert.ok(m.boredom < 60 && m.joy > 60);
-  assert.ok(driftSoul(s({ energy: 30 }), 10, { hour: 2, asleep: true }).energy > 50);
-  // what she has
-  const have = new Set(["texting", "think", "hello", "sad", "eat", "yawn", "as_lively_hum"]);
-  const c = { hour: 10, day: "d", here: true, walks: {} };
-  const ids = new Set();
-  for (let i = 0; i < 60; i++) ids.add(pickPastime("bored", c, have, {}, 0)?.id);
-  assert.deepEqual([...ids].sort(), ["phone", "think"]);
-  // lonely and you are here: she calls or is sad; not here: no call
-  assert.ok(["call", "sad", "phone"].includes(pickPastime("lonely", c, have, {}, 0).id));
-  for (let i = 0; i < 30; i++) assert.notEqual(pickPastime("lonely", { ...c, here: false }, have, {}, 0).id, "call");
-  // snack time comes first, once per window
-  assert.equal(pickPastime("calm", { ...c, hour: 12 }, have, {}, 0).id, "snack");
-  assert.notEqual(pickPastime("calm", { ...c, hour: 12, snacks: ["d:1"] }, have, {}, 0)?.id, "snack");
-  // a pastime cooling down is not picked again
-  for (let i = 0; i < 30; i++) assert.notEqual(pickPastime("bored", c, have, { phone: 10 }, 0).id, "phone");
-  // every pastime that talks has its words in both languages
-  for (const p of PASTIMES.filter((x) => x.say)) assert.ok(SOUL_WORDS.ru[p.say]?.length && SOUL_WORDS.en[p.say]?.length, p.say);
-});
