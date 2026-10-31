@@ -2217,8 +2217,9 @@ function avatarState() {
 
 function standing(s = avatarState(), now = Date.now()) {
   if (/^sit/.test(s.state) || s.state.startsWith(WORK_STATE)) return false;
-  if (s.music && now - s.music < 75000) return false; // music on: she dances
-  if (/^(dance|listen)/.test(s.state) && now - s.at < 60000) return false;
+  // music on (Astra says so again every half a minute or so): she dances; and not straight after it
+  if (s.music && now - s.music < 120000) return false;
+  if (/^(dance|listen)/.test(s.state) && now - s.at < 120000) return false;
   return true;
 }
 
@@ -2245,19 +2246,29 @@ async function walkOnce(ctx, db, side, id) {
     const step = walkSource(db, style.id);
     // a forward walk covers more ground a step than a side step
     const pxPerSec = (step?.kind === "builtin" ? BUILTIN_MPS : WALK_MPS) * (Number(h) / 2) * (Number(step?.speed) || 1) * pace;
+    const mark = logMark();
     await ctx.fireTrigger("anim_play", { state: walkState(style.id, dir) });
     m.send(`${dir === "right" ? dist : -dist}|${pxPerSec}`);
     const limit = Date.now() + Math.ceil(dist / pxPerSec) * 1000 + 15000;
     let how = "";
     while (Date.now() < limit) {
-      how = await m.next(limit - Date.now());
+      how = await m.next(Math.min(300, limit - Date.now()));
       if (how === "slow") {
         await ctx.fireTrigger("anim_play", { state: "idle" });
         continue;
       }
-      break;
+      if (how) break;
+      // the walk states answer no music, so she would walk on to it: music, Astra's work, a grab or a
+      // perch stops the window, and to music she goes straight to that band's dance
+      const cut = mark && /\[anim\] (music_(slow|mid|fast)|action_start|dragged|sit|leaving) :/.exec(logSince(mark));
+      if (cut) {
+        m.kill();
+        how = "interrupted";
+        if (cut[2]) await ctx.fireTrigger("anim_play", { state: `dance_${cut[2]}` }).catch(() => {});
+        break;
+      }
     }
-    if (how !== "done" && how !== "grabbed" && how !== "moved") await ctx.fireTrigger("anim_play", { state: "idle" });
+    if (!["done", "grabbed", "moved", "interrupted"].includes(how)) await ctx.fireTrigger("anim_play", { state: "idle" });
     return { ok: true, dir, style: style.id, dist: Math.round(dist), how };
   } finally {
     m.kill();

@@ -486,3 +486,15 @@ test("pointer: 'random' picks a wave or a short animation of her pack, never the
   assert.deepEqual([...seen].sort(), ["as_lively_heart", "hello"]);
   assert.equal(mouseChoice(db, "excited"), "excited");
 });
+
+test("walks wait for the music: not while it plays or for two minutes after a dance, never sitting or at work", () => {
+  const { standing } = internals;
+  const now = 1_000_000_000;
+  assert.equal(standing({ state: "dance_mid", at: now - 30000, music: now - 30000 }, now), false);
+  assert.equal(standing({ state: "idle", at: now - 100000, music: now - 100000 }, now), false);
+  assert.equal(standing({ state: "dance_linger", at: now - 90000, music: 0 }, now), false);
+  assert.equal(standing({ state: "dance_linger", at: now - 130000, music: 0 }, now), true);
+  assert.equal(standing({ state: "idle", at: now - 5000, music: 0 }, now), true);
+  assert.equal(standing({ state: "sit", at: 0, music: 0 }, now), false);
+  assert.equal(standing({ state: "as_work_browser", at: 0, music: 0 }, now), false);
+});
