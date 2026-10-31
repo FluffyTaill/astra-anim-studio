@@ -275,6 +275,8 @@ function loadDb() {
   db.work = cleanWork(db.work);
   db.mouse = { ...MOUSE_DEFAULTS, ...db.mouse };
   db.sleep = { ...SLEEP_DEFAULTS, ...db.sleep };
+  // her own words follow the time-of-day card's "say phrases" until the life card's switch is touched
+  db.soul = { ...SOUL_DEFAULTS, talk: db.life.voice !== false, ...db.soul };
   db.outfit = { ...OUTFIT_DEFAULTS, ...db.outfit, time: { ...OUTFIT_DEFAULTS.time, ...db.outfit?.time }, weather: { ...OUTFIT_DEFAULTS.weather, ...db.outfit?.weather } };
   return db;
 }
@@ -1870,6 +1872,7 @@ function startWatch(ctx) {
       walkTick(ctx).catch(() => {});
       mouseTick(ctx).catch(() => {});
       sleepTick(ctx).catch(() => {});
+      soulTick(ctx).catch(() => {});
     }
   });
   child.on("exit", () => setTimeout(() => startWatch(ctx), 10000).unref()); // died — start again
@@ -2630,6 +2633,8 @@ async function mouseTick(ctx) {
     mouse.nearSec = 0;
   }
   if (!playableNow(db, state) || !standing()) return;
+  // attention: she is less bored and less lonely for it
+  Object.assign(soul, { social: clamp(soul.social + 6), boredom: clamp(soul.boredom - 15) });
   await ctx.fireTrigger("anim_play", { state }).catch(() => {});
 }
 
@@ -2749,6 +2754,272 @@ async function workTick(ctx) {
     work.kind = work.pending;
     await ctx.fireTrigger("anim_play", { state: workState(work.kind) }).catch(() => {});
   }
+}
+
+// ── her own life: needs, a mood, a day ──────────────────────────────────────
+// Between the things that happen to her (music, Astra's work, the pointer, the time of day) she lives
+// on her own. Four needs drift with time and with what happens:
+//   energy  — falls through the day, faster at night; sleep (and a night away) restores it;
+//   boredom — grows while nothing happens to her; music, the pointer, Astra's work, her own pastimes
+//             take it down;
+//   social  — falls while you are away, grows while you are here, with every pat and every chat;
+//   joy     — drifts back to even; pats, music, your return lift it, loneliness wears it down.
+// From them a mood: sleepy, lonely, bored, happy or calm. Every few minutes (sooner when bored) she
+// picks something to do that suits the mood, the hour and what you are doing — a song to herself,
+// her phone, a look around, a snack at snack time, a peek or a stroll, a call for you when lonely —
+// from the states her own pack has. Now and then she says a word about it in Astra's voice (rarely,
+// only while you are here, never in a game). The needs are kept in `soul.json` across restarts.
+var SOUL_DEFAULTS = { on: true, talk: true, pace: 1 };
+var SOUL_FILE = import_node_path.join(STUDIO, "soul.json");
+var MOODS = ["happy", "calm", "bored", "lonely", "sleepy"];
+var soul = { energy: 80, boredom: 20, social: 60, joy: 60, at: 0, next: 0, said: 0, doing: "", doingAt: 0,
+  cool: {}, activeSince: 0, breakAt: 0, day: "", snacks: [], lastPat: 0, pos: 0, log: "", saved: 0, packStates: null, packAt: 0 };
+
+function loadSoul() {
+  try {
+    Object.assign(soul, JSON.parse(import_node_fs.readFileSync(SOUL_FILE, "utf8")), { pos: 0, log: "", packStates: null });
+  } catch {}
+}
+
+function saveSoul() {
+  const { energy, boredom, social, joy, at, day, snacks, cool, said, activeSince, breakAt } = soul;
+  try {
+    import_node_fs.writeFileSync(SOUL_FILE, JSON.stringify({ energy, boredom, social, joy, at, day, snacks, cool, said, activeSince, breakAt }));
+  } catch {}
+}
+
+var clamp = (x) => Math.max(0, Math.min(100, x));
+
+function moodOf(s, hour = new Date().getHours()) {
+  const night = hour >= 23 || hour < 6;
+  if (s.energy < 25 || (night && s.energy < 50)) return "sleepy";
+  if (s.social < 30) return "lonely";
+  if (s.boredom > 65) return "bored";
+  if (s.joy > 70) return "happy";
+  return "calm";
+}
+
+// what the needs do over `min` minutes, given what she and you are doing (`ctx`)
+function driftSoul(s, min, c) {
+  const hour = c.hour ?? new Date().getHours();
+  if (c.asleep) s.energy += 2.5 * min;
+  else s.energy -= (hour >= 22 || hour < 6 ? 0.3 : 0.12) * min;
+  s.boredom += (c.music ? -1.5 : c.near ? -3 : 0.6) * min;
+  if (c.away) s.social -= 0.4 * min;
+  else if (c.here) s.social += 0.5 * min;
+  s.joy += (55 - s.joy) * Math.min(1, 0.01 * min) + (c.music ? 0.5 * min : 0) - (s.social < 30 ? 0.3 * min : 0);
+  for (const k of ["energy", "boredom", "social", "joy"]) s[k] = clamp(s[k]);
+  return s;
+}
+
+// what she can do: a state of her pack (`state`), or a walk / a peek (`walk`); `moods` weigh it,
+// `hours` and `when` gate it, `say` is the key of her words for it
+var PASTIMES = [
+  { id: "hum", state: "as_lively_hum", moods: { happy: 3, calm: 2 }, say: "hum" },
+  { id: "phone", state: "texting", moods: { bored: 3, calm: 1, lonely: 1.5 }, say: "phone" },
+  { id: "phone2", state: "phone", moods: { bored: 2, calm: 1 } },
+  { id: "think", state: "think", moods: { calm: 1.5, bored: 2 }, say: "think" },
+  { id: "peek", walk: "peek", moods: { bored: 2.5, calm: 0.5 } },
+  { id: "stroll", walk: "walk", moods: { bored: 2, calm: 1, happy: 1 } },
+  { id: "yay", state: "as_lively_yay", moods: { happy: 2 } },
+  { id: "heart", state: "as_lively_heart", moods: { happy: 2 }, when: (c) => c.here, say: "heart" },
+  { id: "peace", state: "as_lively_peace", moods: { happy: 1.5, calm: 0.5 } },
+  { id: "spin", state: "spin", moods: { happy: 1.5, bored: 1 } },
+  { id: "shy", state: "shy", moods: { happy: 0.7, calm: 0.3 } },
+  { id: "stretch", state: "stretch", moods: { sleepy: 1.5, calm: 0.5, bored: 0.5 } },
+  { id: "yawn", state: "yawn", moods: { sleepy: 3 }, say: "sleepy" },
+  // you are not here and she is tired: a nap until you come back (the sleep's wake-up ends it)
+  { id: "nap", state: "as_sleep", moods: { sleepy: 3 }, when: (c) => c.away, nap: true },
+  { id: "sigh", state: "relief", moods: { bored: 1, lonely: 1 } },
+  { id: "sad", state: "sad", moods: { lonely: 2 }, say: "lonely" },
+  { id: "call", state: "hello", moods: { lonely: 3 }, when: (c) => c.here, say: "call" },
+  { id: "snack", state: "eat", moods: { happy: 1, calm: 1, bored: 1, lonely: 1, sleepy: 1 }, snack: true, say: "snack" }
+];
+var SNACK_HOURS = [[12, 14], [16, 17], [20, 21]];
+
+var SOUL_WORDS = {
+  ru: {
+    hum: ["Ла-ла-ла…", "Мм-м, привязалась песенка.", "Тра-ля-ля~"],
+    phone: ["Так, что там в ленте…", "Ой, смешной мем.", "Пишу подружке, не подглядывай!"],
+    think: ["Хм… о чём бы подумать.", "Интересно, а что ты там делаешь?", "Задумалась…"],
+    heart: ["Это тебе!", "Лови сердечко~", "Ты молодец, правда."],
+    sleepy: ["Ох, глаза слипаются…", "Хочу спатеньки.", "Зевнула. Извини."],
+    lonely: ["Мне немножко одиноко…", "Ты где? Я скучаю.", "Тут так тихо без тебя."],
+    call: ["Эй, ты тут?", "Обрати на меня внимание~", "Ну посмотри на меня!"],
+    snack: ["Время перекуса!", "Ням. Хочешь кусочек?", "Чуть-чуть поем и обратно."],
+    break: ["Ты уже долго сидишь. Давай разомнёмся вместе?", "Перерывчик? Потянись со мной!", "Глазки устали? Отдохни минутку."],
+    pat: ["Хи-хи, щекотно!", "Ещё погладь~", "Мне приятно."],
+    game: ["Давай, ты сможешь!", "Ух, как ты!"]
+  },
+  en: {
+    hum: ["La-la-la…", "Mm, this song's stuck in my head.", "Tra-la-la~"],
+    phone: ["Let's see what's new…", "Oh, a funny meme.", "Texting a friend, no peeking!"],
+    think: ["Hmm… what to think about.", "I wonder what you're doing.", "Lost in thought…"],
+    heart: ["This is for you!", "Catch a heart~", "You're doing great, really."],
+    sleepy: ["Oh, my eyes are closing…", "I want to sleep.", "Sorry, I yawned."],
+    lonely: ["I feel a bit lonely…", "Where are you? I miss you.", "It's so quiet without you."],
+    call: ["Hey, are you there?", "Pay attention to me~", "Look at me!"],
+    snack: ["Snack time!", "Yum. Want a bite?", "A little bite and back."],
+    break: ["You've been sitting a long time. Let's stretch together?", "A little break? Stretch with me!", "Tired eyes? Rest a minute."],
+    pat: ["Hehe, that tickles!", "More pats~", "That's nice."],
+    game: ["Come on, you can do it!", "Wow, nice!"]
+  }
+};
+
+// the states her own pack has (re-read every five minutes: an Apply may change it)
+function packStates() {
+  if (soul.packStates && Date.now() - soul.packAt < 300000) return soul.packStates;
+  let text = "";
+  try {
+    const f = basePackFile();
+    if (f) text = import_node_fs.readFileSync(f, "utf8");
+  } catch {}
+  soul.packStates = new Set([...text.matchAll(/^\[states\.([\w-]+)\]/gm)].map((m) => m[1]));
+  soul.packAt = Date.now();
+  return soul.packStates;
+}
+
+// one pastime for the mood: weighted by it, gated by the hour, what she has, and a cool-down
+function pickPastime(mood, c, have, cool, now, rnd = Math.random) {
+  const hour = c.hour;
+  const open = PASTIMES.filter((p) => {
+    if (!(p.moods[mood] > 0)) return false;
+    if (p.state && !have.has(p.state)) return false;
+    if (p.walk && !c.walks?.[p.walk]) return false;
+    if (p.when && !p.when(c)) return false;
+    if (p.snack && (!SNACK_HOURS.some(([a, b]) => hour >= a && hour < b) || c.snacks?.includes(`${c.day}:${hour < 15 ? 1 : hour < 18 ? 2 : 3}`))) return false;
+    return !(cool[p.id] > now);
+  });
+  // snack time comes first when it is open
+  const snack = open.find((p) => p.snack);
+  if (snack) return snack;
+  const total = open.reduce((t, p) => t + p.moods[mood], 0);
+  let r = rnd() * total;
+  for (const p of open) if ((r -= p.moods[mood]) <= 0) return p;
+  return open[open.length - 1] || null;
+}
+
+async function soulSay(ctx, db, key, force = false) {
+  const now = Date.now();
+  if (!db.soul.talk || (!force && now - soul.said < 15 * 60000) || activity.idleSec > 300 || GAMES.has(activity.proc)) return;
+  if (!force && Math.random() > 0.45) return;
+  soul.said = now;
+  const words = SOUL_WORDS[ctxLang === "ru" ? "ru" : "en"][key];
+  if (words) await ctx.fireTrigger("anim_say", { text: pick(words) }).catch(() => {});
+}
+var ctxLang = "ru";
+
+// what happened in the engine since the last look: pats, Astra's work, music
+function soulEvents() {
+  const ev = { pat: 0, patEnd: 0, work: 0, music: false };
+  try {
+    const log = latestLog();
+    const size = import_node_fs.statSync(log).size;
+    if (log !== soul.log || size < soul.pos) Object.assign(soul, { log, pos: size });
+    if (size === soul.pos) return ev;
+    const fd = import_node_fs.openSync(log, "r");
+    const buf = Buffer.alloc(Math.min(size - soul.pos, 1 << 20));
+    import_node_fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+    import_node_fs.closeSync(fd);
+    soul.pos = size;
+    for (const line of buf.toString("utf8").split(/\r?\n/)) {
+      if (/\[interaction\] head_stroke_start :/.test(line)) ev.pat++;
+      if (/\[interaction\] head_stroke_end :/.test(line)) ev.patEnd++;
+      if (/\[anim\] action_start :/.test(line)) ev.work++;
+      if (/\[anim\] music_(slow|mid|fast) :/.test(line)) ev.music = true;
+    }
+  } catch {}
+  return ev;
+}
+
+function soulNow() {
+  if (!soul.at) loadSoul();
+  const r = (x) => Math.round(x);
+  return { mood: moodOf(soul), energy: r(soul.energy), boredom: r(soul.boredom), social: r(soul.social), joy: r(soul.joy),
+    doing: soul.doing, doingAgo: soul.doingAt ? r((Date.now() - soul.doingAt) / 1000) : null,
+    nextIn: soul.next ? Math.max(0, r((soul.next - Date.now()) / 1000)) : null,
+    workingFor: soul.activeSince ? r((Date.now() - soul.activeSince) / 60000) : 0 };
+}
+
+async function soulTick(ctx) {
+  const db = loadDb();
+  if (!db.soul.on) return;
+  const now = Date.now(), d = new Date(), hour = d.getHours(), day = d.toDateString();
+  if (!soul.at) {
+    loadSoul();
+    // a night away: she slept
+    if (soul.at && now - soul.at > 4 * 3600000) Object.assign(soul, { energy: 90, boredom: 20 });
+  }
+  const min = Math.min(10, soul.at ? (now - soul.at) / 60000 : 0);
+  soul.at = now;
+  if (soul.day !== day) Object.assign(soul, { day, snacks: [] });
+  const ev = soulEvents();
+  const st = avatarState();
+  const music = !!st.music && now - st.music < 75000;
+  const here = activity.idleSec < 120, away = activity.idleSec > 600;
+  const c = { hour, day, music, here, away, near: activity.over >= 10, asleep: dozing.on, snacks: soul.snacks,
+    walks: { walk: walkStyles(db).length > 0 && db.walk.on, peek: !!walkSource(db, db.walk.peek) && db.walk.on } };
+  driftSoul(soul, min, c);
+  // you are back after a while: she is glad
+  if (soul.wasAway && activity.idleSec < 5) Object.assign(soul, { joy: clamp(soul.joy + 20), social: clamp(soul.social + 15), wasAway: false });
+  if (activity.idleSec >= AWAY_SEC) soul.wasAway = true;
+  if (ev.pat) Object.assign(soul, { joy: clamp(soul.joy + 15), social: clamp(soul.social + 20), boredom: clamp(soul.boredom - 20), lastPat: now });
+  if (ev.work) Object.assign(soul, { social: clamp(soul.social + 10), boredom: clamp(soul.boredom - 10) });
+  if (now - soul.saved > 120000) {
+    soul.saved = now;
+    saveSoul();
+  }
+  // you at the computer without a break: the clock of it, and a nudge after 90 minutes
+  if (activity.idleSec > 300) soul.activeSince = 0;
+  else if (!soul.activeSince) soul.activeSince = now;
+  const free = standing(st) && !walk.busy && !avatarBusy && !dozing.on && !(import_node_fs.existsSync(WORK_FLAG) && activity.idleSec < 30);
+  if (!free) return;
+  const have = packStates();
+  const play = async (state) => {
+    soul.doing = state;
+    soul.doingAt = now;
+    await ctx.fireTrigger("anim_play", { state }).catch(() => {});
+  };
+  // after a pat, a shy smile or a heart now and then
+  if (ev.patEnd && Math.random() < 0.5 && !(soul.cool.pat > now)) {
+    soul.cool.pat = now + 120000;
+    const s = [have.has("as_lively_heart") && "as_lively_heart", have.has("shy") && "shy"].filter(Boolean);
+    if (s.length) await play(pick(s));
+    await soulSay(ctx, db, "pat");
+    return;
+  }
+  if (soul.activeSince && now - soul.activeSince > 90 * 60000 && now - soul.breakAt > 90 * 60000 && !GAMES.has(activity.proc)) {
+    soul.breakAt = now;
+    if (have.has("stretch")) await play("stretch");
+    await soulSay(ctx, db, "break", true);
+    return;
+  }
+  if (!soul.next) soul.next = now + minutes(1, 3);
+  if (now < soul.next) return;
+  const mood = moodOf(soul, hour);
+  const pace = Math.max(0.3, Math.min(3, Number(db.soul.pace) || 1));
+  const gap = mood === "bored" ? [2, 4] : mood === "sleepy" ? [5, 9] : [3, 7];
+  soul.next = now + minutes(gap[0] / pace, gap[1] / pace);
+  // in a game: only a quiet cheer now and then
+  if (GAMES.has(activity.proc)) {
+    if (have.has("as_lively_cheer") && Math.random() < 0.3) await play("as_lively_cheer");
+    return;
+  }
+  const p = pickPastime(mood, c, have, soul.cool, now);
+  if (!p) return;
+  soul.cool[p.id] = now + minutes(12, 25);
+  if (p.snack) soul.snacks.push(`${day}:${hour < 15 ? 1 : hour < 18 ? 2 : 3}`);
+  soul.boredom = clamp(soul.boredom - 25);
+  if (p.id === "call" || p.id === "heart") soul.social = clamp(soul.social + 5);
+  if (p.walk) {
+    soul.doing = p.walk === "peek" ? "peek" : "walk";
+    soul.doingAt = now;
+    await walkAct(ctx, p.walk);
+  } else {
+    if (p.nap) dozing.on = true;
+    await play(p.state);
+  }
+  if (p.say) await soulSay(ctx, db, p.say, p.id === "call" || p.snack);
 }
 
 // ── the two Astra commands that act on this plugin's triggers ───────────────
@@ -2892,7 +3163,7 @@ function getState(ctx) {
     anims: db.anims, reroll: db.reroll || [20, 35], life: db.life, characters: listCharacters(), folder: STUDIO,
     period: currentPeriod(), periodHours: PERIOD_HOURS, commands: commandsStatus(ctx), outfit: db.outfit,
     fxIcons: Object.keys(FX_ICONS), fxHub: fxHub(), basePack: !!basePackFile(), ownPackable: !basePackFile() && canMakeOwnPack(),
-    smoothDance: db.smoothDance, beatSync: db.beatSync, walk: db.walk, work: db.work, mouse: db.mouse, sleep: db.sleep
+    smoothDance: db.smoothDance, beatSync: db.beatSync, walk: db.walk, work: db.work, mouse: db.mouse, sleep: db.sleep, soul: { ...db.soul, now: soulNow() }
   };
 }
 
@@ -2913,6 +3184,7 @@ export const app = plugin({
     anim_say: { label: "Anim Studio: phrase to say ({text})", fields: [] }
   },
   onStart: async (ctx) => {
+    ctxLang = ctx.language || "ru";
     startWatch(ctx);
     // Astra may have been closed since another part of the day began
     setTimeout(() => timeTick().catch(() => {}), 15000).unref();
@@ -3042,6 +3314,16 @@ export const app = plugin({
         saveDb(db);
         return db.walk;
       },
+      setSoul: async (p) => {
+        const db = loadDb();
+        const patch = p.patch || {};
+        for (const k of ["on", "talk"]) if (k in patch) db.soul[k] = !!patch[k];
+        if ("pace" in patch) db.soul.pace = Math.max(0.3, Math.min(3, Number(patch.pace) || 1));
+        saveDb(db);
+        soul.next = 0;
+        return db.soul;
+      },
+      soulNow: async () => soulNow(),
       setMouse: async (p) => {
         const db = loadDb();
         const patch = p.patch || {};
@@ -3143,5 +3425,5 @@ export const app = plugin({
   healthCheck: () => ({ healthy: true, status: "ok" })
 });
 // for test/*.test.mjs
-export const internals = { buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf, mouseChoice, addonFor, copyAnimsFrom, syncCharAddons, loadDb, saveDb, writePack, importFile };
+export const internals = { buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf, mouseChoice, addonFor, copyAnimsFrom, syncCharAddons, loadDb, saveDb, writePack, importFile, moodOf, driftSoul, pickPastime, PASTIMES, SOUL_WORDS, soulTick, soul, soulNow };
 if (require.main === module) app.run();

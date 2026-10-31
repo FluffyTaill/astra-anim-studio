@@ -37,6 +37,11 @@ const I18N = {
     walkNeedPack: "Прогулкам нужен свой набор персонажа: со встроенным они не работают.",
     walkFailed: (n) => `Не получилось: ${n}`,
     walkBuiltin: "Ходьба (встроенная, Quaternius)",
+    soul: "Жизнь", soulOn: "Живёт своей жизнью", soulTalk: "Говорит сама (редко)", soulPace: "Как часто чем-то занимается",
+    soulHint: "У неё есть бодрость, скука, общительность и радость — они меняются со временем и от того, что происходит: гладишь её, болтаешь с Astra, играет музыка, ты долго не подходишь. Из них — настроение, и под настроение, время суток и то, что делаешь ты, она сама находит себе занятия: напевает, сидит в телефоне, задумывается, гуляет, выглядывает, перекусывает днём, зевает к ночи, грустит и зовёт тебя, когда одиноко. После поглаживания смущается, в игре тихо болеет за тебя, через полтора часа работы без перерыва зовёт размяться. Только состояния её собственного набора.",
+    soulMoods: { happy: "радостная", calm: "спокойная", bored: "скучает", lonely: "одиноко", sleepy: "сонная" },
+    soulNeeds: { energy: "бодрость", boredom: "скука", social: "общительность", joy: "радость" },
+    soulDoing: "последнее занятие", soulNext: "следующее через", soulWork: "ты без перерыва", soulAgo: "назад",
     mood: "Мышь и сон", mouseOn: "Реагирует на мышь",
     moodHint: "Задержишь курсор на ней пару секунд — помашет; потрясёшь мышью — оживится. Ночью, если долго ничего не трогать, зевает и засыпает стоя (Z z z над головой); тронешь мышь или клавиатуру — проснётся и потянется. Только из её собственного набора; после изменений сна — «Применить».",
     mouseNear: "Курсор на ней", mouseShake: "Трясёшь мышью", mouseRandom: "— случайная: машет или короткая из набора —", sleepOn: "Засыпает ночью", sleepFrom: "с", sleepTo: "до", sleepAfter: "если не трогать", sleepMin: "мин", sleepTest: "▶ Уснуть",
@@ -123,6 +128,11 @@ const I18N = {
     walkNeedPack: "Walks need the character's own pack: they do not work with a built-in one.",
     walkFailed: (n) => `Did not work: ${n}`,
     walkBuiltin: "Walk (built in, Quaternius)",
+    soul: "Life", soulOn: "Lives a life of her own", soulTalk: "Talks on her own (rarely)", soulPace: "How often she does something",
+    soulHint: "She has energy, boredom, sociability and joy — they change with time and with what happens: you pat her, chat with Astra, music plays, you stay away. From them a mood, and for the mood, the hour and what you are doing she finds herself things to do: hums, sits in her phone, wonders, strolls, peeks, has a snack in the day, yawns towards night, gets sad and calls you when lonely. After a pat she goes shy, in a game she quietly cheers you on, after an hour and a half of work without a break she calls you to stretch. Her own pack's states only.",
+    soulMoods: { happy: "happy", calm: "calm", bored: "bored", lonely: "lonely", sleepy: "sleepy" },
+    soulNeeds: { energy: "energy", boredom: "boredom", social: "sociability", joy: "joy" },
+    soulDoing: "last pastime", soulNext: "next in", soulWork: "you without a break", soulAgo: "ago",
     mood: "Pointer and sleep", mouseOn: "Reacts to the pointer",
     moodHint: "Hold the pointer over her for a couple of seconds and she waves; shake the mouse and she perks up. At night, when nothing is touched for a while, she yawns and dozes off standing (Z z z over her head); touch the mouse or the keyboard and she wakes up and stretches. Her own pack's states only; after changing sleep — Apply.",
     mouseNear: "Pointer over her", mouseShake: "Mouse shaken", mouseRandom: "— random: a wave or a short one from her pack —", sleepOn: "Falls asleep at night", sleepFrom: "from", sleepTo: "to", sleepAfter: "when untouched for", sleepMin: "min", sleepTest: "▶ Sleep",
@@ -246,6 +256,7 @@ function render() {
     ${st.ownPackable ? `<div class="notice">${T("ownPackNeed")} <button class="btn primary" style="margin-left:8px" onclick="makeOwnPack()" ${busy ? "disabled" : ""}>${T("ownPackBtn")}</button></div>` : ""}
     ${st.anims.length ? st.anims.map(animRow).join("") : `<div class="empty">${T("none")}</div>`}
   </div>
+  ${soulCard()}
   ${lifeCard()}
   ${walkCard()}
   ${workCard()}
@@ -505,6 +516,36 @@ function workCard() {
         <button class="btn" style="margin-left:6px" onclick="call('testWork', {kind: '${k}'})">${T("workTest")}</button></div>`).join("")}</div>` : ""}
   </div>`;
 }
+function soulCard() {
+  const S = st.soul || {}, N = S.now || {};
+  const mins = (sec) => (sec == null ? "—" : sec < 90 ? `${sec} с` : `${Math.round(sec / 60)} мин`);
+  const bar = (k) => `<div class="opt" style="min-width:200px">${T("soulNeeds")[k]}
+    <span style="display:inline-block;width:110px;height:8px;border-radius:4px;background:rgba(255,255,255,.12);margin-left:8px;overflow:hidden">
+      <span style="display:block;height:100%;width:${N[k] ?? 0}%;background:var(--accent, #e879a8)"></span></span>
+    <span class="muted" style="margin-left:6px">${N[k] ?? "—"}</span></div>`;
+  return `<div class="card">
+    <h2>${T("soul")} ${S.on && N.mood ? `<span class="muted">· ${T("soulMoods")[N.mood] || N.mood}</span>` : ""}</h2>
+    <div class="muted" style="margin-bottom:10px">${T("soulHint")}</div>
+    <div class="opts" style="margin-bottom:10px">
+      <div class="opt"><div class="switch ${S.on ? "on" : ""}" onclick="setSoul({on: ${!S.on}})"></div>${T("soulOn")}</div>
+      <div class="opt"><div class="switch ${S.talk ? "on" : ""}" onclick="setSoul({talk: ${!S.talk}})"></div>${T("soulTalk")}</div>
+      <div class="opt">${T("soulPace")}
+        <input type="range" min="30" max="300" value="${Math.round((S.pace || 1) * 100)}" onchange="setSoul({pace: this.value / 100})"> ${Math.round((S.pace || 1) * 100)}%</div>
+    </div>
+    ${S.on ? `<div class="opts" id="soulNow">${["energy", "boredom", "social", "joy"].map(bar).join("")}</div>
+      <div class="muted" style="margin-top:8px">${T("soulDoing")}: ${esc(N.doing || "—")}${N.doingAgo != null ? ` (${mins(N.doingAgo)} ${T("soulAgo")})` : ""}
+        · ${T("soulNext")}: ${mins(N.nextIn)} · ${T("soulWork")}: ${N.workingFor || 0} мин</div>` : ""}
+  </div>`;
+}
+async function setSoul(patch) {
+  await call("setSoul", { patch });
+  await refresh();
+}
+// her needs change by themselves: the card follows them while the page is open
+setInterval(() => {
+  if (!st.soul?.on || busy || document.hidden) return;
+  call("soulNow").then((n) => { st.soul.now = n; if (!document.querySelector("input:focus, select:focus")) render(); }).catch(() => {});
+}, 10000);
 function moodCard() {
   const M = st.mouse || {}, S = st.sleep || {};
   // what she can play right away: a state of her own pack, or a studio animation put in it
