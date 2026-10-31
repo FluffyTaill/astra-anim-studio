@@ -55,16 +55,34 @@ const fist = (side, at, deg = 80) => {
   for (const f of ["Index", "Middle", "Ring", "Little"]) for (const j of ["Proximal", "Intermediate", "Distal"]) keys[`${side}${f}${j}`] = at.map(([t, k]) => [t, 0, 0, s * deg * k]);
   return keys;
 };
+// fingers bent into an arc, each joint by its own angle (a half of a heart, a cupped hand)
+const curl = (side, at, [p, i, d]) => {
+  const s = side === "left" ? -1 : 1, keys = {};
+  for (const f of ["Index", "Middle", "Ring", "Little"]) {
+    keys[`${side}${f}Proximal`] = at.map(([t, k]) => [t, 0, 0, s * p * k]);
+    keys[`${side}${f}Intermediate`] = at.map(([t, k]) => [t, 0, 0, s * i * k]);
+    keys[`${side}${f}Distal`] = at.map(([t, k]) => [t, 0, 0, s * d * k]);
+  }
+  // the thumb comes down under the fingers: the bottom point of the heart
+  keys[`${side}ThumbProximal`] = at.map(([t, k]) => [t, 0, s * 25 * k, s * 20 * k]);
+  keys[`${side}ThumbDistal`] = at.map(([t, k]) => [t, 0, 0, s * 25 * k]);
+  return keys;
+};
 // a breath under everything: the chest rises a little every 3.5 s
 const breath = (dur) => ({ chest: wobble(0, dur, 3.5, 1.5, 0) });
 
 const ANIMS = {
   // hands up over her head, meeting in a heart; her head sways under it
   heart: { dur: 3.4, bones: (d) => ({
-    leftUpperArm: K([0, [0, 0, 0]], [0.6, [0, -10, 135]], [2.7, [0, -10, 135]], [3.3, [0, 0, 0]]),
-    rightUpperArm: K([0, [0, 0, 0]], [0.6, [0, 10, -135]], [2.7, [0, 10, -135]], [3.3, [0, 0, 0]]),
-    leftLowerArm: K([0, [0, 0, 0]], [0.6, [0, -20, 75]], [2.7, [0, -20, 75]], [3.3, [0, 0, 0]]),
-    rightLowerArm: K([0, [0, 0, 0]], [0.6, [0, 20, -75]], [2.7, [0, 20, -75]], [3.3, [0, 0, 0]]),
+    leftUpperArm: K([0, [0, 0, 0]], [0.6, [0, -10, 160]], [2.7, [0, -10, 160]], [3.3, [0, 0, 0]]),
+    rightUpperArm: K([0, [0, 0, 0]], [0.6, [0, 10, -160]], [2.7, [0, 10, -160]], [3.3, [0, 0, 0]]),
+    leftLowerArm: K([0, [0, 0, 0]], [0.6, [0, -10, 22]], [2.7, [0, -10, 22]], [3.3, [0, 0, 0]]),
+    rightLowerArm: K([0, [0, 0, 0]], [0.6, [0, 10, -22]], [2.7, [0, 10, -22]], [3.3, [0, 0, 0]]),
+    // the hands bend in and the fingers arc over, fingertips meeting above her head: the heart's top
+    leftHand: K([0, [0, 0, 0]], [0.6, [0, 0, 60]], [2.7, [0, 0, 60]], [3.3, [0, 0, 0]]),
+    rightHand: K([0, [0, 0, 0]], [0.6, [0, 0, -60]], [2.7, [0, 0, -60]], [3.3, [0, 0, 0]]),
+    ...curl("left", [[0, 0], [0.7, 1], [2.6, 1], [3.3, 0]], [45, 65, 50]),
+    ...curl("right", [[0, 0], [0.7, 1], [2.6, 1], [3.3, 0]], [45, 65, 50]),
     head: wobble(0.6, 2.7, 1.4, 8, 2),
     spine: K([0, [0, 0, 0]], [0.6, [-4, 0, 0]], [2.7, [-4, 0, 0]], [3.3, [0, 0, 0]])
   }) },
