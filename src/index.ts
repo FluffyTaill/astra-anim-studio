@@ -960,7 +960,16 @@ function inspectFile(path) {
   const vrma = !!json.extensions?.VRMC_vrm_animation;
   const anims = gltfAnimations(json);
   if (!anims.length) throw new Error("noanims");
-  if (vrma) return { kind: "vrma", animations: [{ name: import_node_path.basename(path, ext), duration: anims[0].duration }], humanoid: true };
+  // some exporters leave out the times' `max`: then the keys themselves say how long it is
+  if (vrma) {
+    let duration = anims[0].duration;
+    if (!duration) {
+      try {
+        duration = vrmaInfo(import_node_fs.readFileSync(path)).duration;
+      } catch {}
+    }
+    return { kind: "vrma", animations: [{ name: import_node_path.basename(path, ext), duration }], humanoid: true };
+  }
   return { kind: "glb", animations: anims, humanoid: true };
 }
 
@@ -3134,5 +3143,5 @@ export const app = plugin({
   healthCheck: () => ({ healthy: true, status: "ok" })
 });
 // for test/*.test.mjs
-export const internals = { buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf, mouseChoice, addonFor, copyAnimsFrom, syncCharAddons, loadDb, saveDb, writePack };
+export const internals = { buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf, mouseChoice, addonFor, copyAnimsFrom, syncCharAddons, loadDb, saveDb, writePack, importFile };
 if (require.main === module) app.run();
