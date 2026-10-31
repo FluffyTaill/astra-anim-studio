@@ -23,6 +23,13 @@ import { plugin, s, tool } from "astra-plugin-sdk";
 import { FX_SPRITES } from "./fx_sprites";
 // Quaternius' Universal Animation Library, Walk_Loop alone (CC0 1.0): the walk that works out of the box
 import WALK_GLB from "../assets/walk_ual.glb";
+// the holographic panels she works on (tools/gen_work_props.py)
+import WORK_BROWSER_GLB from "../assets/props/browser.glb";
+import WORK_FILES_GLB from "../assets/props/files.glb";
+import WORK_APP_GLB from "../assets/props/app.glb";
+import WORK_MUSIC_GLB from "../assets/props/music.glb";
+import WORK_VIDEO_GLB from "../assets/props/video.glb";
+import WORK_CODE_GLB from "../assets/props/code.glb";
 
 var CFG = import_node_path.join(process.env.APPDATA || "", "astra", "astra", "config");
 var PACK_ROOT = import_node_path.join(CFG, "companion", "pack");
@@ -201,19 +208,37 @@ function measureTempos(db) {
 // the tempo a dance moves to: the one set on the page, else the measured one, else 120
 var tempoOf = (a) => Number(a.bpm) || Number(a.bpmAuto) || 120;
 
-// One variant of a dance state. In time with the music it is a one-point blend over `bpm`, played
-// once (so the state goes on to its next dance) at bpm / at. Of the dance's tempo, half of it and
-// double it — all on the beat — `at` is the one nearest the band's usual tempo, so a slow track is
-// danced in double time (as Astra's own dance does) rather than in slow motion, and a fast one is
-// not danced at a hurried 1.6×.
+// One variant of a dance state. In time with the music it plays a copy of the clip of its own for the
+// band, sped to the band's usual tempo: of the dance's tempo, half of it and double it — all on the
+// beat — the one nearest the band's tempo, so a slow track is danced in double time (as Astra's own
+// dance does) rather than in slow motion, and a fast one is not danced at a hurried 1.6×.
+// (1.1.5 made it a one-point blend over Astra's `bpm`, which followed the track exactly — but the
+// engine never finishes a blend, `loop = false` or not, so the first studio dance picked was danced
+// for as long as the music played.)
 var BAND_TEMPO = { slow: 80, mid: 115, fast: 150 };
-function danceVariant(st, a, band, sync) {
-  const clip = tomlStr("as_" + a.id);
-  if (!sync) return [`[[states.${st}.variants]]`, `clip = ${clip}`];
+var bandClip = (a, band) => `as_${a.id}__${band}`;
+function bandRate(a, band) {
   const t = tempoOf(a), want = BAND_TEMPO[band] || 115;
   const at = [t / 2, t, t * 2].reduce((x, y) => (Math.abs(Math.log(y / want)) < Math.abs(Math.log(x / want)) ? y : x));
-  return [`[[states.${st}.variants]]`, "loop = false",
-    `blend = { param = "bpm", rate = "match", max_rate = 1.6, points = [{ clip = ${clip}, at = ${at.toFixed(1)} }] }`];
+  return Math.max(0.6, Math.min(1.6, want / at));
+}
+function danceVariant(st, a, band, sync) {
+  return [`[[states.${st}.variants]]`, `clip = ${tomlStr(sync ? bandClip(a, band) : "as_" + a.id)}`];
+}
+// the band copies the dances in time with the music play
+function danceClips(now, sync) {
+  if (!sync) return [];
+  const L = [];
+  for (const band of BANDS) {
+    for (const a of now.filter((x) => x.music?.[band])) {
+      const speed = (Number(a.speed) || 1) * bandRate(a, band);
+      L.push("[[clips]]", `name = ${tomlStr(bandClip(a, band))}   # ${String(a.title).replace(/[\r\n]/g, " ")}, ${band}`,
+        `file = ${tomlStr("clips/" + (a.clipFile || a.file))}`);
+      if (a.source) L.push(`source = ${tomlStr(a.source)}`);
+      L.push("loop = false", `fade = ${Math.max(0, Math.min(2, Number(a.fade ?? 0.5))).toFixed(2)}`, `speed = ${speed.toFixed(3)}`, "");
+    }
+  }
+  return L;
 }
 
 function loadDb() {
@@ -228,6 +253,9 @@ function loadDb() {
   db.smoothDance = db.smoothDance !== false;
   db.beatSync = db.beatSync !== false;
   db.walk = cleanWalk(db.walk);
+  db.work = cleanWork(db.work);
+  db.mouse = { ...MOUSE_DEFAULTS, ...db.mouse };
+  db.sleep = { ...SLEEP_DEFAULTS, ...db.sleep };
   db.outfit = { ...OUTFIT_DEFAULTS, ...db.outfit, time: { ...OUTFIT_DEFAULTS.time, ...db.outfit?.time }, weather: { ...OUTFIT_DEFAULTS.weather, ...db.outfit?.weather } };
   return db;
 }
@@ -1056,7 +1084,6 @@ function buildToml(db, previewId, period = currentPeriod(), quietGreet = "", own
     "[animpack]", 'kind = "vrm"', 'name = "Anim Studio"', `uid = "local:${PACK_ID}"`, ""
   ];
   const sync = db.beatSync !== false;
-  if (sync) L.push("# the tempo of what plays, sent by Astra: the dances below play at it", "[parameters]", 'bpm = { type = "float", default = 120.0 }', "");
   const on = db.anims.filter((a) => a.enabled || a.id === previewId);
   const now = on.filter((a) => atTime(a, period));
   for (const a of on) {
@@ -1067,6 +1094,7 @@ function buildToml(db, previewId, period = currentPeriod(), quietGreet = "", own
     if (a.speed && a.speed !== 1) L.push(`speed = ${Number(a.speed).toFixed(2)}`);
     L.push("");
   }
+  L.push(...danceClips(now, sync));
   // idle and drag are always declared (as empty extensions when nothing is added): the engine checks
   // an add-on on its own too, and every state's `→ idle` / `→ drag` edge must name a state it knows.
   const idle = now.filter((a) => a.idle?.on);
@@ -1387,7 +1415,7 @@ function baseToml(anims, text) {
 // A base pack's text with the studio's part as it should be: the old block cut out, "as_fx_…" names
 // dropped from the hub's `with`, then today's put back. Faces and icons need the hub; animations put
 // in the pack do not. "" when the pack can take nothing.
-function withBaseFx(text, anims, previewId = "", walkMade = {}) {
+function withBaseFx(text, anims, previewId = "", walkMade = {}, workKinds = [], sleepOn = false) {
   let t = text;
   const b = t.indexOf(FX_BEGIN);
   if (b >= 0) {
@@ -1397,23 +1425,18 @@ function withBaseFx(text, anims, previewId = "", walkMade = {}) {
   const hub = fxHub(t);
   const head = hub ? new RegExp(`^\\[effects\\.${reEscape(hub)}\\][ \\t]*$`, "m").exec(t) : null;
   let fxRows = [];
+  // work's states and panels (read off the pack before its hubs change), shown through both hubs:
+  // the one for no reason and the one Astra's work plays
+  const job = head ? workToml(workKinds, t) : { names: [], rows: [] };
+  const nap = head && sleepOn ? sleepToml(t, job.rows.length > 0) : { names: [], rows: [] };
   if (head) {
     const names = anims.filter((a) => FX_ICONS[a.fx] || fxFace(a)).map((a) => `as_fx_${a.id}`);
-    const from = head.index + head[0].length;
-    const next = t.slice(from).search(/^\[/m);
-    const until = next < 0 ? t.length : from + next;
-    let table = t.slice(from, until);
-    const w = /^with\s*=\s*\[([^\]\n]*)\][ \t]*$/m.exec(table);
-    const kept = w ? [...w[1].matchAll(/"([^"]*)"/g)].map((m) => m[1]).filter((n) => !n.startsWith("as_fx_")) : [];
-    const all = [...kept, ...names];
-    const line = all.length ? `with = [${all.map(tomlStr).join(", ")}]` : "";
-    if (w) table = line ? table.replace(w[0], line) : table.replace(new RegExp(`${reEscape(w[0])}\\r?\\n?`), "");
-    else if (line) table = `\n${line}${table}`;
-    t = t.slice(0, from) + table + t.slice(until);
+    t = withNames(t, hub, ["as_fx_", `${WORK_STATE}_`, "as_headphones", "as_sleep_"], [...names, ...job.names, ...nap.names]);
+    t = withNames(t, workHub(t), [`${WORK_STATE}_`], job.names);
     fxRows = fxToml(anims, previewId);
   }
   if (!head && b < 0 && !anims.some((a) => a.base) && !walkMade.walks?.length && !walkMade.peek) return "";
-  const rows = [...baseToml(anims, t), ...walkToml(walkMade, t), ...fxRows];
+  const rows = [...baseToml(anims, t), ...walkToml(walkMade, t), ...job.rows, ...nap.rows, ...fxRows];
   if (rows.length) t = `${t.replace(/\n+$/, "\n")}\n${FX_BEGIN}\n${rows.join("\n")}\n${FX_END}\n`;
   return t;
 }
@@ -1423,10 +1446,13 @@ function withBaseFx(text, anims, previewId = "", walkMade = {}) {
 // first time a pack is touched, a copy of it is kept beside it.
 function writeBaseFx(db, previewId) {
   const anims = db.anims.filter((a) => a.enabled || a.id === previewId);
-  let walkMade = {};
+  let walkMade = {}, workKinds = [];
   try {
     walkMade = writeWalkClips(db);
   } catch {} // a walk that cannot be made is left out, the rest is written
+  try {
+    workKinds = writeWorkProps(db);
+  } catch {}
   const files = new Set();
   for (const c of listCharacters().list) {
     if (!c.attached) continue;
@@ -1436,7 +1462,7 @@ function writeBaseFx(db, previewId) {
   for (const f of files) {
     try {
       const text = import_node_fs.readFileSync(f, "utf8");
-      const next = smoothDanceText(withBaseFx(text, anims, previewId, walkMade) || text, db.smoothDance !== false, db.reroll || [20, 35]);
+      const next = smoothDanceText(withBaseFx(text, anims, previewId, walkMade, workKinds, db.sleep.on) || text, db.smoothDance !== false, db.reroll || [20, 35]);
       const root = import_node_path.dirname(f);
       // her clips first, so the pack never names a file that is not there yet
       const clipDir = import_node_path.join(root, ...BASE_DIR.split("/"));
@@ -1648,22 +1674,59 @@ function showInsteadOfGreeting(id) {
   });
 }
 
-// ── watching activity: time since the last input and the foreground process ─
-// Only these two are read — never the keys themselves. A long-lived PowerShell child reports them
-// every 2 s; the same watcher drives Dota Coach's work mode.
+// ── watching activity: time since the last input, the foreground process and the pointer ─
+// Only these are read — never the keys themselves. A long-lived PowerShell child reports them every
+// 2 s; the same watcher drives Dota Coach's work mode. Over those 2 s the pointer is looked at 20
+// times: how far it went, how often it turned back (a shake), and how much of the time it was over
+// her window.
 var GAMES = new Set(["dota2", "cs2", "valorant", "valorant-win64-shipping", "deadlock", "project8", "genshinimpact",
   "cyberpunk2077", "robloxplayerbeta", "javaw", "eldenring"]);
 var WATCH_PS = `
-Add-Type 'using System;using System.Runtime.InteropServices;public class AI{[StructLayout(LayoutKind.Sequential)]public struct L{public uint cb;public uint t;}[DllImport("user32.dll")]public static extern bool GetLastInputInfo(ref L l);[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]public static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);}'
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public class AI {
+  [StructLayout(LayoutKind.Sequential)] public struct L { public uint cb; public uint t; }
+  [StructLayout(LayoutKind.Sequential)] public struct P { public int X, Y; }
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Ri, B; }
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref L l);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out P p);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc p, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  public static IntPtr Find(uint pid) {
+    IntPtr best = IntPtr.Zero; long area = 0;
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p);
+      if (p == pid && IsWindowVisible(h)) { R r; GetWindowRect(h, out r); long a = (long)(r.Ri - r.L) * (r.B - r.T); if (a > area) { area = a; best = h; } }
+      return true; }, IntPtr.Zero);
+    return best;
+  }
+}
+'@
 while ($true) {
   $l = New-Object AI+L; $l.cb = 8; [AI]::GetLastInputInfo([ref]$l) | Out-Null
   $idle = ([uint32]([Environment]::TickCount -band 0xFFFFFFFF) - $l.t) -band 0xFFFFFFFF
   $fp = 0; [AI]::GetWindowThreadProcessId([AI]::GetForegroundWindow(), [ref]$fp) | Out-Null
   $n = (Get-Process -Id $fp -ErrorAction SilentlyContinue).ProcessName
-  [Console]::Out.WriteLine("$idle|$n"); [Console]::Out.Flush()
-  Start-Sleep -Seconds 2
+  $av = Get-Process astra-avatar-engine -ErrorAction SilentlyContinue | Select-Object -First 1
+  $h = if ($av) { [AI]::Find([uint32]$av.Id) } else { [IntPtr]::Zero }
+  $r = New-Object AI+R; if ($h -ne [IntPtr]::Zero) { [AI]::GetWindowRect($h, [ref]$r) | Out-Null }
+  $path = 0; $turns = 0; $over = 0; $px = $null; $py = 0; $dx0 = 0
+  for ($i = 0; $i -lt 20; $i++) {
+    $p = New-Object AI+P; [AI]::GetCursorPos([ref]$p) | Out-Null
+    if ($null -ne $px) {
+      $dx = $p.X - $px; $path += [Math]::Abs($dx) + [Math]::Abs($p.Y - $py)
+      if ([Math]::Abs($dx) -gt 15) { if ($dx0 -ne 0 -and [Math]::Sign($dx) -ne [Math]::Sign($dx0)) { $turns++ }; $dx0 = $dx }
+    }
+    $px = $p.X; $py = $p.Y
+    if ($p.X -ge $r.L -and $p.X -lt $r.Ri -and $p.Y -ge $r.T -and $p.Y -lt $r.B -and $r.Ri -gt $r.L) { $over++ }
+    Start-Sleep -Milliseconds 100
+  }
+  [Console]::Out.WriteLine("$idle|$n|$path|$turns|$over"); [Console]::Out.Flush()
 }`;
-var activity = { idleSec: 0, proc: "", seen: false };
+var activity = { idleSec: 0, proc: "", seen: false, path: 0, turns: 0, over: 0 };
 
 function startWatch(ctx) {
   const child = import_node_child_process.spawn("powershell.exe",
@@ -1677,12 +1740,14 @@ function startWatch(ctx) {
     const lines = buf.split(/\r?\n/);
     buf = lines.pop();
     for (const line of lines) {
-      const [idleStr, proc = ""] = line.trim().split("|");
+      const [idleStr, proc = "", path, turns, over] = line.trim().split("|");
       const idleSec = Number(idleStr) / 1000;
       if (!Number.isFinite(idleSec)) continue;
-      activity = { idleSec, proc: proc.toLowerCase(), seen: true };
+      activity = { idleSec, proc: proc.toLowerCase(), seen: true, path: Number(path) || 0, turns: Number(turns) || 0, over: Number(over) || 0 };
       lifeTick(ctx).catch(() => {});
       walkTick(ctx).catch(() => {});
+      mouseTick(ctx).catch(() => {});
+      sleepTick(ctx).catch(() => {});
     }
   });
   child.on("exit", () => setTimeout(() => startWatch(ctx), 10000).unref()); // died — start again
@@ -2130,7 +2195,7 @@ function avatarState() {
 }
 
 function standing(s = avatarState(), now = Date.now()) {
-  if (/^sit/.test(s.state)) return false;
+  if (/^sit/.test(s.state) || s.state.startsWith(WORK_STATE)) return false;
   if (s.music && now - s.music < 75000) return false; // music on: she dances
   if (/^(dance|listen)/.test(s.state) && now - s.at < 60000) return false;
   return true;
@@ -2209,7 +2274,7 @@ async function walkAct(ctx, what, id) {
 async function walkTick(ctx) {
   const db = loadDb();
   const w = db.walk;
-  if (!w.on || walk.busy || avatarBusy) return;
+  if (!w.on || walk.busy || avatarBusy || dozing.on) return;
   const now = Date.now();
   const [lo, hi] = w.every;
   if (!walk.next) walk.next = now + minutes(lo, hi);
@@ -2220,6 +2285,329 @@ async function walkTick(ctx) {
   const canWalk = walkStyles(db).length > 0, canPeek = !!walkSource(db, w.peek);
   if (!canWalk && !canPeek) return;
   await walkAct(ctx, canPeek && (!canWalk || Math.random() < 0.3) ? "peek" : "walk");
+}
+
+// ── work: what she does while Astra carries out a task ─────────────────────────
+// The engine raises `action_start` at a turn's first tool call and `action_end` when the turn ends.
+// Her pack answers them on its interaction axis only (a holo keyboard), so her body went on dancing
+// or playing idle moves under it. Work gives her body a state of its own, `as_work`: from standing,
+// dancing or listening she goes into it on `action_start` and back to idle on `action_end`, and it
+// answers no music, so she does not dance while she works. The daemon logs each tool it runs
+// ("Executing tool: <name>"); by its name the plugin moves her on to a state with a holographic panel
+// in her hands — a browser, a file browser, an app window, a music player, a video, code — which her
+// fingers tap (the keyboard's `contacts` effect). Anything else keeps a copy of her own keyboard, if
+// she has one. When the work is done she nods (her pack's `yes`); when a tool failed, she shrugs.
+var WORK_KINDS = ["browser", "files", "app", "music", "video", "code"];
+var WORK_GLB = { browser: WORK_BROWSER_GLB, files: WORK_FILES_GLB, app: WORK_APP_GLB, music: WORK_MUSIC_GLB, video: WORK_VIDEO_GLB, code: WORK_CODE_GLB };
+var WORK_DEFAULTS = { on: true, kinds: Object.fromEntries(WORK_KINDS.map((k) => [k, true])) };
+var WORK_STATE = "as_work";
+var workState = (kind) => `${WORK_STATE}_${kind}`;
+var workFile = (kind) => `work_${kind}.glb`;
+// the tool's name → the panel; music first ("search_music" is music), then the web, files, the rest of the desktop
+var WORK_MATCH = [
+  ["music", /music|media|song|track|playlist|spotify|volume|now_playing|audio/],
+  ["browser", /web|url|browse|http|google|youtube|fetch|search_internet|news|weather/],
+  ["files", /file|director|folder|path|disk|zip|document/],
+  ["app", /launch|application|window|ui_element|screen|click|type_|key|command|process|screenshot|mouse|program|app/]
+];
+// what the tool's arguments say more precisely: the site a link opens, the program, the file's kind
+var WORK_SITES = [
+  ["video", /youtube\.|youtu\.be|twitch\.|rutube\.|vkvideo\.|vk\.com\/video|netflix\.|kinopoisk\.|anime/],
+  ["code", /github\.|gitlab\.|stackoverflow\.|bitbucket\.|codepen\.|replit\.|habr\./],
+  ["music", /music|spotify\.|soundcloud\.|deezer\./]
+];
+var WORK_PROGRAMS = [
+  ["code", /\b(code|vscode|cursor|pycharm|idea|webstorm|rider|sublime|notepad\+\+|devenv|visual studio|android studio)\b/],
+  ["video", /\b(vlc|mpc|mpc-hc|potplayer|kodi|media player|obs)\b/],
+  ["music", /\b(spotify|aimp|foobar|winamp|yandex music|музык)/]
+];
+var WORK_FILES = [
+  ["video", /\.(mp4|mkv|avi|mov|webm)\b/],
+  ["music", /\.(mp3|flac|wav|ogg|m4a)\b/],
+  ["code", /\.(py|js|ts|cs|cpp|c|h|rs|go|java|kt|lua|json|toml|yml|yaml|html|css|sh|ps1)\b/]
+];
+function workKindOf(tool, args = "") {
+  const t = String(tool).toLowerCase(), a = String(args).toLowerCase();
+  const kind = WORK_MATCH.find(([, re]) => re.test(t))?.[0] || "";
+  const by = (list) => list.find(([, re]) => re.test(a))?.[0];
+  if (kind === "browser" || kind === "music") return (/https?:|www\./.test(a) && by(WORK_SITES)) || kind;
+  if (kind === "app" && /launch|application|open_app|program/.test(t)) return by(WORK_PROGRAMS) || kind;
+  if (kind === "files" && /open_file/.test(t)) return by(WORK_FILES) || kind;
+  return kind;
+}
+// Which key each hand reaches, and where the hands rest ([left, right]). The panels are drawn
+// mirrored for the camera, so what is on the left of a picture is under her right hand.
+var WORK_HANDS = {
+  browser: { rest: ["key.6", "key.3"], left: [1, 6], right: [2, 3, 4, 5] },
+  files: { rest: ["key.4", "key.1"], left: [3, 4, 7, 8], right: [1, 2, 5, 6, 9] },
+  app: { rest: ["key.5", "key.4"], left: [5, 7], right: [1, 2, 3, 4, 6] },
+  music: { rest: ["key.3", "key.1"], left: [3, 5], right: [1, 2, 4] },
+  video: { rest: ["key.4", "key.1"], left: [4, 5, 6], right: [1, 2, 3] },
+  code: { rest: ["key.3", "key.2"], left: [3, 5], right: [1, 2, 4] }
+};
+
+function cleanWork(w = {}) {
+  return { ...WORK_DEFAULTS, ...w, kinds: { ...WORK_DEFAULTS.kinds, ...w.kinds } };
+}
+
+// the panels the pack is given; written beside the studio's clips, copied into her pack with them
+function writeWorkProps(db) {
+  if (!db.work.on) return [];
+  const kinds = WORK_KINDS.filter((k) => db.work.kinds[k]);
+  for (const k of kinds) import_node_fs.writeFileSync(import_node_path.join(CLIPS, workFile(k)), WORK_GLB[k]);
+  return kinds;
+}
+
+// a table of a pack's text, header to the next header ("" when there is none)
+function tomlTable(text, name) {
+  // a header may carry a comment after it
+  const head = new RegExp(`^\\[${reEscape(name)}\\][ \\t]*(#[^\\r\\n]*)?$`, "m").exec(text);
+  if (!head) return "";
+  const from = head.index + head[0].length, next = text.slice(from).search(/^\[/m);
+  return text.slice(head.index, next < 0 ? text.length : from + next);
+}
+
+// the clip her idle plays first, which her working states stand in
+function idleClipOf(text) {
+  const head = /^\[states\.idle\][ \t]*(#[^\r\n]*)?$/m.exec(text);
+  if (!head) return "";
+  // the idle table and its variants, up to the first header that is not one of them
+  const rest = text.slice(head.index + head[0].length);
+  const end = rest.search(/^\[(?!\[?states\.idle\.)/m);
+  return /^\s*clip\s*=\s*"([^"]+)"/m.exec(end < 0 ? rest : rest.slice(0, end))?.[1] || "";
+}
+
+// the effect her pack shows while Astra works (`[interactions.none]` → on action_start → its clip)
+function workHub(text) {
+  const none = /^\[interactions\.none\][ \t]*$/m.exec(text);
+  if (!none) return "";
+  let to = "";
+  for (const m of text.matchAll(/^\[\[interactions\.none\.transitions\]\][ \t]*\r?\n((?:(?!\[).*\r?\n?)*)/gm)) {
+    if (/^\s*on\s*=\s*"action_start"/m.test(m[1])) to = /^\s*to\s*=\s*"([^"]+)"/m.exec(m[1])?.[1] || "";
+  }
+  return to ? /^\s*clip\s*=\s*"([^"]+)"/m.exec(tomlTable(text, `interactions.${to}`))?.[1] || "" : "";
+}
+
+// The effect names in an effect's `with` that start with one of `ours`, replaced by `names`.
+function withNames(t, effect, ours, names) {
+  const head = effect ? new RegExp(`^\\[effects\\.${reEscape(effect)}\\][ \\t]*$`, "m").exec(t) : null;
+  if (!head) return t;
+  const from = head.index + head[0].length;
+  const next = t.slice(from).search(/^\[/m);
+  const until = next < 0 ? t.length : from + next;
+  let table = t.slice(from, until);
+  const w = /^with\s*=\s*\[([^\]\n]*)\][ \t]*$/m.exec(table);
+  const kept = w ? [...w[1].matchAll(/"([^"]*)"/g)].map((m) => m[1]).filter((n) => !ours.some((p) => n.startsWith(p))) : [];
+  const all = [...kept, ...names];
+  const line = all.length ? `with = [${all.map(tomlStr).join(", ")}]` : "";
+  if (w) table = line ? table.replace(w[0], line) : table.replace(new RegExp(`${reEscape(w[0])}\\r?\\n?`), "");
+  else if (line) table = `\n${line}${table}`;
+  return t.slice(0, from) + table + t.slice(until);
+}
+
+// The names of the effects the work rows add (for the hubs' `with`), and the rows.
+function workToml(kinds, text) {
+  const L = [], names = [];
+  const idle = idleClipOf(text);
+  if (!kinds.length || !idle || !workHub(text)) return { names, rows: L };
+  const has = (st) => new RegExp(`^\\[states\\.${st}\\]`, "m").test(text);
+  // her keyboard, for work no panel is for — a copy of her own effect, shown in `as_work`
+  const hub = workHub(text);
+  let keys = "";
+  if (/^kind\s*=\s*"contacts"/m.test(tomlTable(text, `effects.${hub}`))) {
+    const parts = [...text.matchAll(new RegExp(`^\\[effects\\.${reEscape(hub)}(\\.[\\w"]+)?\\][ \\t]*$`, "gm"))];
+    keys = parts.map((m) => tomlTable(text, m[0].slice(1, m[0].indexOf("]")))).join("\n")
+      .replace(new RegExp(`^\\[effects\\.${reEscape(hub)}`, "gm"), `[effects.${WORK_STATE}_keys`)
+      .replace(/^pet_states\s*=.*$/m, `pet_states = ["${WORK_STATE}"]`)
+      .replace(/^with\s*=.*\r?\n?/m, "");
+    if (!/^pet_states/m.test(keys)) keys = keys.replace(/^(kind\s*=.*)$/m, `$1\npet_states = ["${WORK_STATE}"]`);
+    // a prop of its own from the same file: two effects on one prop take the engine down
+    const prop = /^prop\s*=\s*"([^"]+)"/m.exec(keys)?.[1];
+    const file = prop && [...text.matchAll(/^\[\[props\]\][ \t]*\r?\n((?:(?!\[).*\r?\n?)*)/gm)]
+      .map((m) => m[1]).find((b) => new RegExp(`^name\\s*=\\s*"${reEscape(prop)}"`, "m").test(b));
+    const src = file && /^file\s*=\s*"([^"]+)"/m.exec(file)?.[1];
+    keys = src ? `[[props]]\nname = "${WORK_STATE}_keys"\nfile = ${tomlStr(src)}\n\n${keys.replace(/^prop\s*=.*$/m, `prop = "${WORK_STATE}_keys"`)}` : "";
+  }
+  if (keys) names.push(`${WORK_STATE}_keys`);
+  const states = [WORK_STATE, ...kinds.map(workState)];
+  // done: a nod when her pack has one (a failed tool turns it into a shrug — the plugin cues that)
+  const done = has("yes") ? "yes" : "idle";
+  for (const st of states) {
+    L.push(`[states.${st}]`, `clip = ${tomlStr(idle)}`, "loop = true",
+      `[[states.${st}.transitions]]`, 'on = "action_end"', `to = "${done}"`,
+      `[[states.${st}.transitions]]`, 'on = "idle_timeout"', 'to = "idle"');
+    if (has("drag")) L.push(`[[states.${st}.transitions]]`, 'on = "dragged"', 'to = "drag"');
+    L.push("");
+  }
+  // in from standing, a dance or listening to music
+  const from = ["idle", "dance_slow", "dance_mid", "dance_fast", "dance_linger", "listen_slow", "listen_mid", "listen_fast", "greet"].filter(has);
+  for (const st of from) L.push(`[[states.${st}.transitions]]`, 'on = "action_start"', `to = "${WORK_STATE}"`);
+  L.push("");
+  for (const k of kinds) {
+    const h = WORK_HANDS[k], fx = `${WORK_STATE}_${k}`;
+    names.push(fx);
+    L.push("[[props]]", `name = ${tomlStr(fx)}`, `file = ${tomlStr(`${BASE_DIR}/${workFile(k)}`)}`, "",
+      `[effects.${fx}]`, 'kind = "contacts"', `prop = ${tomlStr(fx)}`, `pet_states = [${tomlStr(workState(k))}]`,
+      "fade_in = 0.4", "reach_in = 0.8", "fade_out = 0.6", "stagger = 0.2", "reach_arc = 0.04", `rest = [${h.rest.map(tomlStr).join(", ")}]`,
+      `[effects.${fx}.place]`, "forward = 0.55", "down = 0.25", "tilt = 50.0", "ref_arm = 0.45", "scale = 1.3", "follow = 0.3",
+      `[effects.${fx}.press]`, "lift = 0.02", "hover = 0.012", "down = 0.12", "up = 0.14", "travel = 0.25", "reach = 0.06", "finger_width = 0.016",
+      `[effects.${fx}.rhythm]`, "rate = [0.8, 1.6]", "burst = [1, 3]", "pause = [0.8, 2.0]",
+      `[effects.${fx}.glow]`, "gain = 4.0", "decay = 0.35",
+      `[effects.${fx}.look]`, "weight = 0.85", "at = [0.0, 0.0, 0.0]", "fade_in = 0.5", "fade_out = 1.0",
+      `[effects.${fx}.contacts]`,
+      ...h.left.map((n) => `"key.${n}" = "left_index"`), ...h.right.map((n) => `"key.${n}" = "right_index"`), "");
+  }
+  if (keys) L.push(keys.replace(/\s+$/, ""), "");
+  return { names, rows: L };
+}
+
+// ── the pointer: she waves when it stays over her, gets excited when it is shaken ──
+// Only states of her own pack (or studio animations put in it) are played: a studio animation from
+// the add-on would cost an avatar restart, which a pointer passing by is not worth.
+var MOUSE_DEFAULTS = { on: true, near: "hello", shake: "excited" };
+var mouse = { nearSec: 0, nextNear: 0, nextShake: 0 };
+
+function playableNow(db, state) {
+  if (!state) return false;
+  if (!state.startsWith("as_")) return true;
+  return db.anims.some((a) => "as_" + a.id === state && a.base && a.enabled);
+}
+
+async function mouseTick(ctx) {
+  const db = loadDb(), m = db.mouse;
+  if (!m.on || walk.busy || avatarBusy || dozing.on || GAMES.has(activity.proc)) return;
+  const now = Date.now();
+  // over her window for most of the 2 s: count it up; a shake is a long path that turns back often
+  mouse.nearSec = activity.over >= 16 ? mouse.nearSec + 2 : 0;
+  let state = "";
+  if (activity.path > 2000 && activity.turns >= 3 && now > mouse.nextShake) {
+    state = m.shake;
+    mouse.nextShake = now + 60000;
+  } else if (mouse.nearSec >= 4 && now > mouse.nextNear) {
+    state = m.near;
+    mouse.nextNear = now + minutes(3, 6);
+    mouse.nearSec = 0;
+  }
+  if (!playableNow(db, state) || !standing()) return;
+  await ctx.fireTrigger("anim_play", { state }).catch(() => {});
+}
+
+// ── sleep: late, and nobody has touched the computer for a while ──
+// She yawns and dozes off standing — eyes closed, Z z z over her head — in a state of her own,
+// `as_sleep`, written into her pack: her idle's clip, her yawn on the way in and her stretch on the
+// way out when her pack has them. Music does not wake her; Astra's work and any input do.
+var SLEEP_DEFAULTS = { on: true, from: 23, to: 6, after: 5 };
+var SLEEP_STATE = "as_sleep";
+var dozing = { on: false };
+
+// the clip a state of her pack plays first ("" when she has no such state)
+function stateClipOf(text, st) {
+  const t = tomlTable(text, `states.${st}`);
+  return t ? /^\s*clip\s*=\s*"([^"]+)"/m.exec(t)?.[1] || "" : "";
+}
+
+// her pack's Z z z effect (the one whose picture is a "zzz"), copied under a prop of its own
+function zzzEffectOf(text) {
+  for (const m of text.matchAll(/^\[\[props\]\][ \t]*\r?\n((?:(?!\[).*\r?\n?)*)/gm)) {
+    const name = /^name\s*=\s*"([^"]+)"/m.exec(m[1])?.[1], file = /^file\s*=\s*"([^"]+)"/m.exec(m[1])?.[1];
+    if (!name || !file || !/zzz/i.test(file)) continue;
+    const fx = [...text.matchAll(/^\[effects\.([\w-]+)\][ \t]*(#[^\r\n]*)?$/gm)].map((e) => e[1])
+      .find((e) => new RegExp(`^prop\\s*=\\s*"${reEscape(name)}"`, "m").test(tomlTable(text, `effects.${e}`)));
+    if (fx) return { fx, file };
+  }
+  return null;
+}
+
+function sleepToml(text, working) {
+  const idle = idleClipOf(text);
+  const z = zzzEffectOf(text);
+  if (!idle || !z || !fxHub(text)) return { names: [], rows: [] };
+  const has = (st) => new RegExp(`^\\[states\\.${st}\\]`, "m").test(text);
+  const yawn = stateClipOf(text, "yawn"), stretch = stateClipOf(text, "stretch");
+  const L = [`[states.${SLEEP_STATE}]`, "[[states.as_sleep.variants]]", `clip = ${tomlStr(idle)}`];
+  if (yawn) L.push(`start = ${tomlStr(yawn)}`);
+  if (stretch) L.push(`end = ${tomlStr(stretch)}`);
+  if (has("drag")) L.push("[[states.as_sleep.transitions]]", 'on = "dragged"', 'to = "drag"');
+  if (working) L.push("[[states.as_sleep.transitions]]", 'on = "action_start"', `to = "${WORK_STATE}"`);
+  L.push("");
+  // the Z z z and closed eyes, shown only while she sleeps
+  const parts = [...text.matchAll(new RegExp(`^\\[effects\\.${reEscape(z.fx)}(\\.[\\w"]+)?\\][ \\t]*$`, "gm"))].filter((m) => !m[0].includes(".face]"));
+  let fx = parts.map((m) => tomlTable(text, m[0].slice(1, m[0].indexOf("]")))).join("\n")
+    .replace(new RegExp(`^\\[effects\\.${reEscape(z.fx)}`, "gm"), "[effects.as_sleep_zzz")
+    .replace(/^pet_states\s*=.*$/m, `pet_states = ["${SLEEP_STATE}"]`)
+    .replace(/^prop\s*=.*$/m, 'prop = "as_sleep_zzz"')
+    .replace(/^with\s*=.*\r?\n?/m, "");
+  if (!/^pet_states/m.test(fx)) fx = fx.replace(/^(kind\s*=.*)$/m, `$1\npet_states = ["${SLEEP_STATE}"]`);
+  L.push("[[props]]", 'name = "as_sleep_zzz"', `file = ${tomlStr(z.file)}`, "", fx.replace(/\s+$/, ""),
+    "[effects.as_sleep_zzz.face]", 'preset = "relaxed"', "weight = 1.0", "");
+  return { names: ["as_sleep_zzz"], rows: L };
+}
+
+function nightNow(s, h = new Date().getHours()) {
+  return s.from > s.to ? h >= s.from || h < s.to : h >= s.from && h < s.to;
+}
+
+async function sleepTick(ctx) {
+  const db = loadDb(), s = db.sleep;
+  if (dozing.on) {
+    if (activity.idleSec >= 3) return;
+    // something was touched: she wakes (unless Astra's work already took her)
+    dozing.on = false;
+    if (avatarState().state.startsWith(WORK_STATE)) return;
+    await ctx.fireTrigger("anim_play", { state: "idle" }).catch(() => {});
+    return;
+  }
+  if (!s.on || !nightNow(s) || walk.busy || avatarBusy || activity.idleSec < s.after * 60) return;
+  if (GAMES.has(activity.proc) || !standing()) return;
+  dozing.on = true;
+  await ctx.fireTrigger("anim_play", { state: SLEEP_STATE }).catch(() => {});
+}
+
+// ── following Astra's work from the daemon's log ──
+var work = { pos: 0, log: "", state: "", kind: "", pending: "", failed: false };
+
+async function workTick(ctx) {
+  const db = loadDb();
+  let text = "";
+  try {
+    const log = latestLog();
+    const size = import_node_fs.statSync(log).size;
+    if (log !== work.log || size < work.pos) Object.assign(work, { log, pos: size, state: "", kind: "", pending: "" });
+    if (size === work.pos) return;
+    const fd = import_node_fs.openSync(log, "r");
+    const buf = Buffer.alloc(Math.min(size - work.pos, 1 << 20));
+    import_node_fs.readSync(fd, buf, 0, buf.length, size - buf.length);
+    import_node_fs.closeSync(fd);
+    work.pos = size;
+    text = buf.toString("utf8");
+  } catch {
+    return;
+  }
+  if (!db.work.on) return;
+  let shrug = false;
+  for (const line of text.split(/\r?\n/)) {
+    const call = /Executing tool: (\S+)(?: with args: (.*))?/.exec(line);
+    if (call) {
+      const kind = workKindOf(call[1], call[2] || "");
+      if (kind && db.work.kinds[kind]) work.pending = kind;
+      continue;
+    }
+    if (/WARN Astra::ai::tools\S*: \d+: \w+ failed/.test(line)) work.failed = true;
+    const m = /\[anim\] (\w+) : \S+ -> (\S+)/.exec(line);
+    if (m) {
+      // her work ended in a failed tool: a shrug instead of the nod
+      if (m[1] === "action_end" && work.failed && work.state.startsWith(WORK_STATE)) shrug = true;
+      if (m[1] === "action_start" || m[1] === "action_end") work.failed = false;
+      work.state = m[2];
+      if (!work.state.startsWith(WORK_STATE)) Object.assign(work, { kind: "", pending: "" });
+    }
+  }
+  if (shrug) await ctx.fireTrigger("anim_play", { state: "shrug" }).catch(() => {});
+  // she is at work and the latest tool asks for another panel than the one in her hands
+  if (work.state.startsWith(WORK_STATE) && work.pending && work.pending !== work.kind) {
+    work.kind = work.pending;
+    await ctx.fireTrigger("anim_play", { state: workState(work.kind) }).catch(() => {});
+  }
 }
 
 // ── the two Astra commands that act on this plugin's triggers ───────────────
@@ -2363,7 +2751,7 @@ function getState(ctx) {
     anims: db.anims, reroll: db.reroll || [20, 35], life: db.life, characters: listCharacters(), folder: STUDIO,
     period: currentPeriod(), periodHours: PERIOD_HOURS, commands: commandsStatus(ctx), outfit: db.outfit,
     fxIcons: Object.keys(FX_ICONS), fxHub: fxHub(), basePack: !!basePackFile(), ownPackable: !basePackFile() && canMakeOwnPack(),
-    smoothDance: db.smoothDance, beatSync: db.beatSync, walk: db.walk
+    smoothDance: db.smoothDance, beatSync: db.beatSync, walk: db.walk, work: db.work, mouse: db.mouse, sleep: db.sleep
   };
 }
 
@@ -2388,6 +2776,7 @@ export const app = plugin({
     // Astra may have been closed since another part of the day began
     setTimeout(() => timeTick().catch(() => {}), 15000).unref();
     setInterval(() => timeTick().catch(() => {}), 30000).unref();
+    setInterval(() => workTick(ctx).catch(() => {}), 700).unref();
   },
   ui: {
     contributions: [{
@@ -2510,6 +2899,43 @@ export const app = plugin({
         saveDb(db);
         return db.walk;
       },
+      setMouse: async (p) => {
+        const db = loadDb();
+        const patch = p.patch || {};
+        if ("on" in patch) db.mouse.on = !!patch.on;
+        for (const k of ["near", "shake"]) if (k in patch) db.mouse[k] = String(patch[k] || "").trim().slice(0, 64);
+        saveDb(db);
+        return db.mouse;
+      },
+      setSleep: async (p) => {
+        const db = loadDb();
+        const patch = p.patch || {};
+        if ("on" in patch) db.sleep.on = !!patch.on;
+        for (const k of ["from", "to"]) if (k in patch) db.sleep[k] = Math.max(0, Math.min(23, Math.round(Number(patch[k]) || 0)));
+        if ("after" in patch) db.sleep.after = Math.max(1, Math.min(120, Math.round(Number(patch.after) || 5)));
+        saveDb(db);
+        return db.sleep;
+      },
+      testSleep: async (_p, ctx) => {
+        dozing.on = true;
+        await ctx.fireTrigger("anim_play", { state: SLEEP_STATE });
+        return true;
+      },
+      setWork: async (p) => {
+        const db = loadDb();
+        const patch = p.patch || {};
+        if ("on" in patch) db.work.on = !!patch.on;
+        for (const k of WORK_KINDS) if (patch.kinds && k in patch.kinds) db.work.kinds[k] = !!patch.kinds[k];
+        saveDb(db);
+        return db.work;
+      },
+      // a panel in her hands for a few seconds, as if Astra were doing that
+      testWork: async (p, ctx) => {
+        const kind = WORK_KINDS.includes(p.kind) ? p.kind : "";
+        await ctx.fireTrigger("anim_play", { state: kind ? workState(kind) : WORK_STATE });
+        setTimeout(() => ctx.fireTrigger("anim_play", { state: "idle" }).catch(() => {}), 8000).unref?.();
+        return true;
+      },
       testWalk: async (p, ctx) => walkAct(ctx, String(p.what || "walk"), p.id ? String(p.id) : ""),
       walkPlace: async () => (walk.busy ? "busy" : walkPlace()),
       createCommands: async (_p, ctx) => createCommands(ctx),
@@ -2574,5 +3000,5 @@ export const app = plugin({
   healthCheck: () => ({ healthy: true, status: "ok" })
 });
 // for test/*.test.mjs
-export const internals = { buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK };
+export const internals = { buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf };
 if (require.main === module) app.run();

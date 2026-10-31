@@ -33,6 +33,13 @@ const I18N = {
     walkNeedPack: "Прогулкам нужен свой набор персонажа: со встроенным они не работают.",
     walkFailed: (n) => `Не получилось: ${n}`,
     walkBuiltin: "Ходьба (встроенная, Quaternius)",
+    mood: "Мышь и сон", mouseOn: "Реагирует на мышь",
+    moodHint: "Задержишь курсор на ней пару секунд — помашет; потрясёшь мышью — оживится. Ночью, если долго ничего не трогать, зевает и засыпает стоя (Z z z над головой); тронешь мышь или клавиатуру — проснётся и потянется. Только из её собственного набора; после изменений сна — «Применить».",
+    mouseNear: "Курсор на ней", mouseShake: "Трясёшь мышью", sleepOn: "Засыпает ночью", sleepFrom: "с", sleepTo: "до", sleepAfter: "если не трогать", sleepMin: "мин", sleepTest: "▶ Уснуть",
+    work: "Работа", workOn: "Пока Astra выполняет задачу — работает, а не танцует",
+    workHint: "Когда Astra что-то делает (ищет, открывает, читает файлы, включает музыку), она перестаёт танцевать и играть случайные анимации и работает: в руках голографическое окно под задачу — браузер, папки, окно программы или плеер; для остального — клавиатура. Когда задача закончена — снова стоит, танцует под музыку. Нужен свой набор персонажа; после изменений — «Применить».",
+    workKinds: { browser: "Браузер — поиск, ссылки", files: "Папки — файлы", app: "Окно программы — запуск, клики, команды", music: "Плеер — музыка", video: "Видео — YouTube, Twitch, плееры", code: "Код — GitHub, редакторы кода" },
+    workTest: "▶",
     walkPinned: "Она стоит на панели задач или сидит на краю окна — там окно держит сама Astra и сдвинуть его нельзя. Перетащи её мышкой повыше, в свободное место экрана.",
     outfit: "Наряд", outfitOn: "Менять наряд по времени суток и погоде",
     outfitHint: "Выбери, какой из её вариантов (персонажей) надевать. Погода важнее времени. Если переоденешь её сам, твой выбор остаётся до следующей смены времени суток или погоды.",
@@ -48,7 +55,7 @@ const I18N = {
     ownPackNeed: "У надетого персонажа встроенный набор анимаций Astra — в него нельзя добавить анимации, поэтому «В набор персонажа» серый (копия персонажа тоже берёт встроенный). Плагин может сделать ему свой набор: те же анимации, но в него можно добавлять свои.",
     ownPackBtn: "Сделать свой набор", ownPackDone: (n) => `Готово: у персонажа «${n}» свой набор. Нажми «Применить» — аватар перезапустится с ним.`,
     beat: "Танцы в такт музыке",
-    beatHint: "Танец идёт в темпе трека: Astra меряет темп музыки, и каждый танец ускоряется или замедляется под него, оставаясь целиком. Темп самого танца плагин определяет сам по движению бёдер; если ошибся — поправь в танце («Темп»). После изменения нажми «Применить».",
+    beatHint: "Танец идёт в такт: под медленную, среднюю и быструю музыку каждый танец ускоряется или замедляется под её обычный темп и играется целиком, потом сменяется следующим. Темп самого танца плагин определяет сам по движению бёдер; если ошибся — поправь в танце («Темп»). После изменения нажми «Применить».",
     tempo: "Темп", tempoAuto: (n) => (n ? `авто: ${n}` : "авто: не определён, 120"), tempoHint: "Темп, под который анимация сделана (BPM). Пусто — определённый автоматически. Если она в два раза быстрее или медленнее такта, поставь вдвое больше или меньше.",
     smooth: "Плавные танцы",
     smoothHint: "Танцы сменяют друг друга плавно, без стойки ожидания между ними: из танцевальных состояний набора убираются «вход» и «выход» (dance_in / dance_out) и бесконечный танец под темп, добавляются плавный переход и смена танца по интервалу ниже. Свой набор персонажа правится обратимо — выключи, и он станет как был. После изменения нажми «Применить».",
@@ -108,6 +115,13 @@ const I18N = {
     walkNeedPack: "Walks need the character's own pack: they do not work with a built-in one.",
     walkFailed: (n) => `Did not work: ${n}`,
     walkBuiltin: "Walk (built in, Quaternius)",
+    mood: "Pointer and sleep", mouseOn: "Reacts to the pointer",
+    moodHint: "Hold the pointer over her for a couple of seconds and she waves; shake the mouse and she perks up. At night, when nothing is touched for a while, she yawns and dozes off standing (Z z z over her head); touch the mouse or the keyboard and she wakes up and stretches. Her own pack's states only; after changing sleep — Apply.",
+    mouseNear: "Pointer over her", mouseShake: "Mouse shaken", sleepOn: "Falls asleep at night", sleepFrom: "from", sleepTo: "to", sleepAfter: "when untouched for", sleepMin: "min", sleepTest: "▶ Sleep",
+    work: "Work", workOn: "While Astra carries out a task — she works instead of dancing",
+    workHint: "While Astra does something (searches, opens, reads files, plays music), she stops dancing and playing random animations and works: a holographic window for the task in her hands — a browser, folders, an app window or a player; a keyboard for the rest. When the task is done she stands again and dances to the music. Needs the character's own pack; after changes — Apply.",
+    workKinds: { browser: "Browser — search, links", files: "Folders — files", app: "App window — launching, clicks, commands", music: "Player — music", video: "Video — YouTube, Twitch, players", code: "Code — GitHub, code editors" },
+    workTest: "▶",
     walkPinned: "She stands on the taskbar or sits on a window edge — there Astra itself holds her window and it cannot be moved. Drag her higher up, to a free part of the screen.",
     outfit: "Outfit", outfitOn: "Change her outfit by the time of day and the weather",
     outfitHint: "Pick which of her versions (characters) to wear. The weather wins over the time. If you change her yourself, your pick stays until the next part of the day or weather.",
@@ -123,7 +137,7 @@ const I18N = {
     ownPackNeed: "The character worn now plays Astra's built-in animation pack — nothing can be added to it, so \"Into the character's pack\" is grey (a copy of the character uses the built-in one too). The plugin can make it a pack of its own: the same animations, and yours can be added.",
     ownPackBtn: "Make its own pack", ownPackDone: (n) => `Done: "${n}" has a pack of its own. Press Apply — the avatar restarts with it.`,
     beat: "Dances to the beat",
-    beatHint: "A dance plays at the track's tempo: Astra measures the music's tempo, and each dance speeds up or slows down to it, still played whole. The plugin works out the dance's own tempo from how the hips move; if it is wrong, set it in the dance (“Tempo”). Click “Apply” after changing it.",
+    beatHint: "A dance plays on the beat: to slow, mid and fast music each dance speeds up or slows down to its usual tempo and plays whole, then the next one comes. The plugin works out the dance's own tempo from how the hips move; if it is wrong, set it in the dance (“Tempo”). Click “Apply” after changing it.",
     tempo: "Tempo", tempoAuto: (n) => (n ? `auto: ${n}` : "auto: not found, 120"), tempoHint: "The tempo the animation was made at (BPM). Empty: the one measured. If it moves twice too fast or slow for the beat, set double or half.",
     smooth: "Smooth dances",
     smoothHint: "Dances flow into each other with no idle stance between them: the intro and outro (dance_in / dance_out) and the endless tempo-paced dance are taken out of the pack's dance states, and a crossfade and the switch interval below are added. Her own pack is edited reversibly — turn it off and it is as it was. Click “Apply” after changing it.",
@@ -221,6 +235,8 @@ function render() {
   </div>
   ${lifeCard()}
   ${walkCard()}
+  ${workCard()}
+  ${moodCard()}
   ${outfitCard()}
   <div class="card">
     <h2>${T("settings")}</h2>
@@ -457,6 +473,61 @@ function walkCard() {
           <input type="range" min="30" max="300" value="${Math.round((W.pace || 1) * 100)}" onchange="setWalk({pace: this.value / 100})"> ${Math.round((W.pace || 1) * 100)}%</div>
       </div></div>` : ""}
   </div>`;
+}
+function workCard() {
+  const W = st.work || {};
+  const kinds = ["browser", "video", "code", "files", "app", "music"];
+  return `<div class="card">
+    <h2>${T("work")}</h2>
+    <div class="muted" style="margin-bottom:10px">${T("workHint")}</div>
+    ${st.basePack ? "" : `<div class="notice">${T("walkNeedPack")}</div>`}
+    <div class="opts" style="margin-bottom:10px">
+      <div class="opt"><div class="switch ${W.on ? "on" : ""}" onclick="setWork({on: ${!W.on}})"></div>${T("workOn")}</div>
+    </div>
+    ${W.on ? `<div class="opts">${kinds.map((k) => `
+      <div class="opt"><div class="switch ${W.kinds?.[k] ? "on" : ""}" onclick="setWork({kinds: {${k}: ${!W.kinds?.[k]}}})"></div>${T("workKinds")[k]}
+        <button class="btn" style="margin-left:6px" onclick="call('testWork', {kind: '${k}'})">${T("workTest")}</button></div>`).join("")}</div>` : ""}
+  </div>`;
+}
+function moodCard() {
+  const M = st.mouse || {}, S = st.sleep || {};
+  // what she can play right away: a state of her own pack, or a studio animation put in it
+  const select = (k) => {
+    const own = ["hello", "excited", "shy", "clap", "peace", "kiss", "laugh", "celebrate"];
+    const opts = [["", T("lifeNone")], ...own.map((x) => [x, `${x} (${T("lifeOwn")})`]), ...st.anims.filter((a) => a.base).map((a) => [`as_${a.id}`, a.title])];
+    if (M[k] && !opts.some(([v]) => v === M[k])) opts.push([M[k], M[k]]);
+    return `<select class="text" style="width:auto;min-width:180px" onchange="setMouse({${k}: this.value})">
+      ${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === (M[k] ?? "") ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
+  };
+  const hour = (k) => `<input class="text" style="width:56px" type="number" min="0" max="23" value="${S[k] ?? 0}" onchange="setSleep({${k}: this.value})">`;
+  return `<div class="card">
+    <h2>${T("mood")}</h2>
+    <div class="muted" style="margin-bottom:10px">${T("moodHint")}</div>
+    <div class="opts" style="margin-bottom:10px">
+      <div class="opt"><div class="switch ${M.on ? "on" : ""}" onclick="setMouse({on: ${!M.on}})"></div>${T("mouseOn")}</div>
+      <div class="opt"><div class="switch ${S.on ? "on" : ""}" onclick="setSleep({on: ${!S.on}})"></div>${T("sleepOn")}</div>
+    </div>
+    ${M.on ? `<div style="display:grid;gap:8px;margin-bottom:10px">
+      <div class="opt" style="justify-content:space-between;min-width:min(460px,100%)"><span>${T("mouseNear")}</span>${select("near")}</div>
+      <div class="opt" style="justify-content:space-between;min-width:min(460px,100%)"><span>${T("mouseShake")}</span>${select("shake")}</div></div>` : ""}
+    ${S.on ? `<div class="row">${T("sleepFrom")} ${hour("from")} ${T("sleepTo")} ${hour("to")} · ${T("sleepAfter")}
+      <input class="text" style="width:56px" type="number" min="1" max="120" value="${S.after ?? 5}" onchange="setSleep({after: this.value})"> ${T("sleepMin")}
+      <button class="btn" onclick="call('testSleep')">${T("sleepTest")}</button></div>` : ""}
+  </div>`;
+}
+async function setMouse(patch) {
+  await call("setMouse", { patch });
+  await refresh();
+}
+async function setSleep(patch) {
+  await call("setSleep", { patch });
+  if ("on" in patch) dirty = true;
+  await refresh();
+}
+async function setWork(patch) {
+  await call("setWork", { patch });
+  dirty = true;
+  await refresh();
 }
 const walkStylesNow = () => (st.walk?.styles || []).map((s) => ({ ...s }));
 async function setStyle(i, patch) {

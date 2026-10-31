@@ -336,26 +336,29 @@ test("a character on the built-in pack gets one of its own, clips by reference",
   assert.equal(after.ownPackable, false);
 });
 
-test("dances to the beat: one-point blends over bpm at the band's octave of their tempo, and `bpm` declared", () => {
+test("dances to the beat: a copy of each dance per band at the band's octave of its tempo, plain variants that finish", () => {
   const { buildToml: build } = internals;
   const dance = (id, bpm, music) => ({ ...anim(id, undefined), bpmAuto: bpm, music, idle: { on: false } });
   const db = { beatSync: true, smoothDance: false, reroll: [20, 35],
     anims: [dance("fast_one", 157, { slow: true, mid: true, fast: true }), dance("slowish", 85, { slow: false, mid: true, fast: false }), dance("unknown", 0, { slow: false, mid: false, fast: true })] };
   const t = build(db, undefined, "day", "", true);
-  const blend = (clip, at) => `loop = false
-blend = { param = "bpm", rate = "match", max_rate = 1.6, points = [{ clip = "${clip}", at = ${at} }] }`;
-  const part = (band) => t.slice(t.indexOf(`[states.dance_${band}]`)).split("\n\n")[0];
-  assert.ok(t.includes('[parameters]\nbpm = { type = "float", default = 120.0 }'));
-  // 157: double time in the slow band, itself in mid and fast; 85 stays 85 in mid
-  assert.ok(part("slow").includes(blend("as_fast_one", "78.5")));
-  assert.ok(part("mid").includes(blend("as_fast_one", "157.0")));
-  assert.ok(part("mid").includes(blend("as_slowish", "85.0")));
+  const speedOf = (clip) => Number(new RegExp(`name = "${clip}"[^]*?speed = ([0-9.]+)`).exec(t)?.[1]);
+  // the engine never finishes a blend: no blends, so the state goes on to its next dance
+  assert.ok(!t.includes("blend =") && !t.includes("[parameters]"));
+  assert.ok(t.includes('[[states.dance_mid.variants]]\nclip = "as_fast_one__mid"'));
+  assert.ok(t.includes('[[states.dance_mid.variants]]\nclip = "as_slowish__mid"'));
+  // 157: double time in the slow band (78.5 → 80), itself in mid (157 → 115) and fast (157 → 150)
+  assert.equal(speedOf("as_fast_one__slow"), Number((80 / 78.5).toFixed(3)));
+  assert.equal(speedOf("as_fast_one__mid"), Number((115 / 157).toFixed(3)));
+  assert.equal(speedOf("as_fast_one__fast"), Number((150 / 157).toFixed(3)));
+  assert.equal(speedOf("as_slowish__mid"), Number((115 / 85).toFixed(3)));
   // no tempo found: 120
-  assert.ok(part("fast").includes(blend("as_unknown", "120.0")));
-  // off: plain clips as before, nothing declared
+  assert.equal(speedOf("as_unknown__fast"), Number((150 / 120).toFixed(3)));
+  // only the bands a dance is ticked for get a copy
+  assert.ok(!t.includes('"as_slowish__slow"') && !t.includes('"as_slowish__fast"'));
+  // off: plain clips as before
   const off = build({ ...db, beatSync: false }, undefined, "day", "", true);
-  assert.ok(!off.includes("[parameters]") && !off.includes("blend ="));
-  assert.ok(off.includes('[[states.dance_mid.variants]]\nclip = "as_slowish"'));
+  assert.ok(!off.includes("__mid") && off.includes('[[states.dance_mid.variants]]\nclip = "as_slowish"'));
 });
 
 test("walks: the built-in walk turns ±90° by side, a studio walk has a clip of its own per side, the peek goes back to idle", () => {
@@ -370,4 +373,82 @@ test("walks: the built-in walk turns ±90° by side, a studio walk has a clip of
   // the first test builds kept one walk in `anim`
   assert.deepEqual(cleanWalk({ anim: "step", flip: true }).styles, [{ id: "step", flip: false }]);
   assert.deepEqual(cleanWalk(undefined).styles, [{ id: BUILTIN_WALK, flip: false }]);
+});
+
+test("work: a tool's name picks the panel, and her pack gets the working states, panels and its own keyboard", () => {
+  const { workKindOf, workToml, withNames, workHub } = internals;
+  assert.equal(workKindOf("open_url"), "browser");
+  assert.equal(workKindOf("file_search"), "files");
+  assert.equal(workKindOf("list_directory"), "files");
+  assert.equal(workKindOf("launch_application"), "app");
+  assert.equal(workKindOf("plugin__screen_vision__screen_click"), "app");
+  assert.equal(workKindOf("play_music"), "music");
+  assert.equal(workKindOf("memory_store"), "");
+  const pack = [
+    "[[props]]", 'name = "holo_keyboard"', 'file = "builtin:nayu-anims/holo_keyboard.glb"', "",
+    "[states.idle]", 'pick = "random"', "[[states.idle.variants]]", 'clip = "idle_breathe"', "",
+    "[states.drag]", 'clip = "drag"', "[states.dance_mid]", 'clip = "dance"', "",
+    "[effects.ambient]", 'kind = "emit"', 'with = ["phone_texting"]', "",
+    "[effects.typing]", 'kind = "contacts"', 'prop = "holo_keyboard"', 'pet_states = ["idle", "sit"]', 'rest = ["key.F", "key.J"]',
+    "[effects.typing.place]", "forward = 0.75", "[effects.typing.contacts]", '"key.F" = "left_index"', "",
+    "[interactions.none]", 'clip = "ambient"', "[[interactions.none.transitions]]", 'on = "action_start"', 'to = "typing"', "",
+    "[interactions.typing]", 'clip = "typing"', ""
+  ].join("\n");
+  assert.equal(workHub(pack), "typing");
+  const { names, rows } = workToml(["browser", "music"], pack);
+  const t = rows.join("\n");
+  assert.deepEqual(names, ["as_work_keys", "as_work_browser", "as_work_music"]);
+  // she stands in her idle's clip, goes back on action_end, and answers no music
+  assert.ok(t.includes('[states.as_work_browser]\nclip = "idle_breathe"\nloop = true\n[[states.as_work_browser.transitions]]\non = "action_end"\nto = "idle"'));
+  assert.ok(!/music_/.test(t));
+  // in from standing and dancing, not from states her pack does not have
+  assert.ok(t.includes('[[states.idle.transitions]]\non = "action_start"\nto = "as_work"'));
+  assert.ok(t.includes('[[states.dance_mid.transitions]]\non = "action_start"\nto = "as_work"'));
+  assert.ok(!t.includes("states.dance_fast.transitions"));
+  // a panel per kind; her keyboard copied under a prop of its own, shown only in `as_work`
+  assert.ok(t.includes('[[props]]\nname = "as_work_browser"\nfile = "clips/anim-studio/work_browser.glb"'));
+  assert.ok(t.includes('[[props]]\nname = "as_work_keys"\nfile = "builtin:nayu-anims/holo_keyboard.glb"'));
+  assert.ok(t.includes('[effects.as_work_keys]\nkind = "contacts"\nprop = "as_work_keys"\npet_states = ["as_work"]'));
+  assert.ok(t.includes("[effects.as_work_keys.place]") && t.includes('[effects.as_work_keys.contacts]\n"key.F" = "left_index"'));
+  // the hubs: ours replaced, theirs kept
+  const hubbed = withNames(withNames(pack, "ambient", ["as_work_"], names), "typing", ["as_work_"], names);
+  assert.ok(hubbed.includes('with = ["phone_texting", "as_work_keys", "as_work_browser", "as_work_music"]'));
+  assert.ok(hubbed.includes('[effects.typing]\nwith = ["as_work_keys", "as_work_browser", "as_work_music"]'));
+  // nothing when her pack has no idle clip to stand in, or nothing Astra's work plays
+  assert.equal(workToml(["browser"], pack.replace('clip = "idle_breathe"', "")).rows.length, 0);
+});
+
+test("work by site and program, a nod when done; sleep: yawn in, stretch out, her Z z z under a prop of its own", () => {
+  const { workKindOf, workToml, sleepToml, nightNow } = internals;
+  assert.equal(workKindOf("open_url", '{"url":"https://www.youtube.com/watch?v=x"}'), "video");
+  assert.equal(workKindOf("open_url", '{"url":"https://github.com/a/b"}'), "code");
+  assert.equal(workKindOf("open_url", '{"url":"https://music.yandex.ru"}'), "music");
+  assert.equal(workKindOf("open_url", '{"url":"https://ya.ru"}'), "browser");
+  assert.equal(workKindOf("launch_application", '{"name":"Visual Studio Code"}'), "code");
+  assert.equal(workKindOf("launch_application", '{"name":"steam"}'), "app");
+  assert.equal(workKindOf("open_file", '{"path":"C:/v/a.mkv"}'), "video");
+  assert.equal(workKindOf("open_file", '{"path":"C:/d/a.txt"}'), "files");
+  const pack = [
+    "[[props]]", 'name = "fx_zzz"', 'file = "clips/props/fx/zzz.png"', "",
+    "[states.idle]   # стоит", 'pick = "random"', "[[states.idle.variants]]", 'clip = "idle_breathe"', "",
+    "[states.yes]", 'clip = "nod"', "[states.yawn]   # зевает", 'clip = "mx_yawn"', "[states.stretch]", 'clip = "mx_stretch"', "[states.drag]", 'clip = "drag"', "",
+    "[effects.ambient]", 'kind = "emit"', 'with = ["fx_zzz"]', "",
+    "[effects.fx_zzz]", 'kind = "emit"', 'prop = "fx_zzz"', 'pet_states = ["sleep"]', "[effects.fx_zzz.emit]", 'bone = "head"', "rate = [1.2, 1.5]", "",
+    "[effects.typing]", 'kind = "contacts"', 'prop = "kb"', "",
+    "[interactions.none]", 'clip = "ambient"', "[[interactions.none.transitions]]", 'on = "action_start"', 'to = "typing"', "",
+    "[interactions.typing]", 'clip = "typing"', ""
+  ].join("\n");
+  // done: the nod
+  assert.ok(workToml(["browser"], pack).rows.join("\n").includes('[[states.as_work.transitions]]\non = "action_end"\nto = "yes"'));
+  const t = sleepToml(pack, true).rows.join("\n");
+  assert.ok(t.includes('[states.as_sleep]\n[[states.as_sleep.variants]]\nclip = "idle_breathe"\nstart = "mx_yawn"\nend = "mx_stretch"'));
+  assert.ok(t.includes('[[states.as_sleep.transitions]]\non = "action_start"\nto = "as_work"'));
+  assert.ok(t.includes('[[props]]\nname = "as_sleep_zzz"\nfile = "clips/props/fx/zzz.png"'));
+  assert.ok(t.includes('[effects.as_sleep_zzz]\nkind = "emit"\nprop = "as_sleep_zzz"\npet_states = ["as_sleep"]'));
+  assert.ok(t.includes('[effects.as_sleep_zzz.emit]\nbone = "head"') && t.includes('[effects.as_sleep_zzz.face]\npreset = "relaxed"'));
+  // no Z z z picture in her pack: no sleep
+  assert.equal(sleepToml(pack.replace("zzz.png", "z.png"), false).rows.length, 0);
+  // night across midnight, and within one day
+  assert.ok(nightNow({ from: 23, to: 6 }, 1) && nightNow({ from: 23, to: 6 }, 23) && !nightNow({ from: 23, to: 6 }, 12));
+  assert.ok(nightNow({ from: 1, to: 5 }, 3) && !nightNow({ from: 1, to: 5 }, 6));
 });

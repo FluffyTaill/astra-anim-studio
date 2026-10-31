@@ -30,15 +30,17 @@
 
 ### Танцы в такт музыке
 
-Переключатель в карточке «Танцы под музыку» (включён по умолчанию). Astra меряет темп того, что играет, и передаёт
-его движку как параметр `bpm`; танцы из студии записываются как `blend` по `bpm` с `rate = "match"` и играют со
-скоростью «темп трека / темп танца» — в такт. Каждый танец по-прежнему проигрывается целиком (`loop = false`) и
-сменяется следующим.
+Переключатель в карточке «Танцы под музыку» (включён по умолчанию). Astra сообщает, какая музыка играет: медленная,
+средняя или быстрая. Для каждой из этих полос танец из студии получает свою копию клипа со скоростью «обычный темп
+полосы (80 / 115 / 150 BPM) / темп танца» — в такт. Из темпа танца, его половины и двойного берётся ближайший к
+темпу полосы (всё в такт): медленная музыка танцуется вдвое быстрее, а не в замедленной съёмке. Каждый танец
+проигрывается целиком и сменяется следующим.
 
 Темп самого танца плагин определяет по движению бёдер в файле (`.fbx`, `.vrma`, `.glb`): где их движение повторяется
-сильнее всего, 80–160 BPM. Если не получилось или ошибся — у танца есть поле «Темп» (BPM). Для каждой полосы берётся
-вариант темпа танца, ближайший к её обычному темпу (половинный, свой или двойной — всё в такт): медленная музыка
-танцуется вдвое быстрее, а не в замедленной съёмке.
+сильнее всего, 80–160 BPM. Если не получилось или ошибся — у танца есть поле «Темп» (BPM).
+
+В 1.1.5–1.2.0 танец подстраивался под точный темп трека (`blend` по `bpm`), но движок такой вариант никогда не
+заканчивает — первый выбранный танец из студии шёл всё время, пока играла музыка. С 1.2.1 — копии по полосам.
 
 ### Плавные танцы
 
@@ -78,6 +80,42 @@
 Состояния пишутся в её собственный набор (`as_walk_<id>_right/left`, `as_peek`, клипы в `clips/anim-studio/`), окно
 двигает маленький помощник PowerShell (`SetWindowPos`). Нужны свой набор персонажа и команды Astra (карточка
 «Время суток»); после выбора — **Применить**.
+
+### Работа
+
+Карточка **Работа** (включена по умолчанию). Пока Astra выполняет задачу, она не танцует и не играет случайные
+анимации, а работает — в руках голографическое окно под задачу, пальцы тыкают в его кнопки:
+
+| Что делает Astra | Что у неё в руках |
+|---|---|
+| поиск, ссылки (`open_url`, `web_search`…) | окно браузера |
+| ссылка на YouTube, Twitch, RuTube…, запуск плеера, открытие видеофайла | видеоплеер |
+| ссылка на GitHub, GitLab, Stack Overflow…, запуск VS Code / PyCharm…, файл с кодом | редактор кода |
+| файлы и папки (`file_search`, `list_directory`, `read_file`…) | папки |
+| программы, окна, клики, команды, скриншоты | окно программы |
+| музыка, музыкальный сайт или плеер | плеер |
+| всё остальное | её клавиатура (копия той, что в наборе) |
+
+Задача закончилась — кивает (состояние `yes` её набора), если в ней что-то не получилось — пожимает плечами (`shrug`).
+
+Как это устроено: движок поднимает `action_start`, когда Astra начинает задачу, и `action_end`, когда заканчивает. Плагин
+дописывает в её набор состояния `as_work`, `as_work_browser` и т. д. (стоит в своей обычной стойке, на музыку не
+отвечает) и переходы в них из стойки, танцев и «слушает музыку». Какой инструмент запущен и с чем (адрес, программа,
+файл), плагин читает в журнале Astra (`Executing tool: …`), ошибку — по строке `… failed` там же. Окна — 3D-модели
+(`tools/gen_work_props.py`), показываются эффектом `contacts`, как клавиатура. Кнопка ▶ у каждого окна показывает его на
+ней на 8 секунд. Нужен свой набор персонажа с клавиатурой (`[interactions.none]` → `action_start`); после изменений —
+**Применить**. Если она сидит на краю окна или на панели задач, работает как раньше — движок сажает её печатать сидя.
+
+### Мышь и сон
+
+Карточка **Мышь и сон** (оба включены по умолчанию):
+- задержишь курсор на ней пару секунд — машет (`hello`, не чаще раза в 3–6 минут); потрясёшь мышью — оживляется
+  (`excited`, не чаще раза в минуту). Что играть — можно выбрать: состояние её набора или анимацию «в наборе персонажа»;
+- ночью (по умолчанию 23:00–6:00), если 5 минут ничего не трогать, зевает (`yawn` её набора) и засыпает стоя, над головой
+  летят «Z z z» (её значок `fx_zzz`); тронешь мышь или клавиатуру — потягивается (`stretch`) и просыпается. Музыка её не
+  будит, задача Astra — будит. Лицо «спит» (`relaxed`) видно только на моделях VRM 1.0.
+
+Курсор плагин смотрит тем же наблюдателем, что и время без дела: 20 раз за 2 секунды — где он и над её ли он окном.
 
 ### Редактор
 
@@ -180,6 +218,7 @@ Add your own animations to the Astra avatar without editing files by hand, and c
 when bored (idle), to music (slow / mid / fast), only at some times of day (morning / day / evening / night), or as her own state `as_…` that you can bind to triggers. Supports `.vrma`, Mixamo `.fbx` (with an *in place* option) and multi-animation `.glb`.
 She also stretches in the morning, waves when you come back and yawns at night (the page creates the two Astra commands for that).
 “Smooth dances” (on by default) takes the intro/outro and the endless tempo-paced loop out of the pack's dance states, so dances flow into each other instead of stopping in the idle stance between them; her own pack is edited reversibly, a built-in one is replaced through the add-on for the tempos that have studio dances.
+Work: while Astra carries out a task she stops dancing and works — a holographic browser, folders, app window or music player in her hands, picked from the tool Astra runs, her keyboard for the rest.
 Walks (a CC0 walk from Quaternius' Universal Animation Library is built in): now and then, while she stands idle and free, she walks a little along the screen (her window glides with her; the plugin tells which way a walk goes from her feet, turns a forward walk into profile and mirrors it for the other side) or hides below her window's edge and peeks out.
 “Into the character's pack” puts an animation into the character's own pack as an ordinary clip and state, so Astra lists it under Model → Animations and its triggers and commands play it live, with no restart.
 Each animation can get a face and an icon over her head (hearts, sparkles, notes…). The engine takes these only from effects in the character's own base pack, so the plugin keeps a marked block at the end of that pack's `animpack.toml` and adds it to the effect `[interactions.none]` plays. They show while the animation plays as itself (Show, time of day, a reaction: state `greet` or `as_<id>`), not as one of the random idle moves or dances.
