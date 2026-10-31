@@ -498,3 +498,29 @@ test("walks wait for the music: not while it plays or for two minutes after a da
   assert.equal(standing({ state: "sit", at: 0, music: 0 }, now), false);
   assert.equal(standing({ state: "as_work_browser", at: 0, music: 0 }, now), false);
 });
+
+test("for whom: a character some animations skip wears an add-on of her own; copying a pack links its files", () => {
+  const { addonFor, copyAnimsFrom } = internals;
+  assert.equal(addonFor({ anims: [{ id: "a", skip: ["rozovi"] }] }, "rozovi"), "anim-studio-rozovi");
+  assert.equal(addonFor({ anims: [{ id: "a", skip: ["rozovi"] }] }, "vivid"), "anim-studio");
+  const pack = path.join(cfg, "companion", "pack");
+  const ch = (id, animpack) => {
+    fs.mkdirSync(path.join(pack, "characters", id), { recursive: true });
+    fs.writeFileSync(path.join(pack, "characters", id, "character.toml"), `[character]\nkind = "vrm"\nname = "${id}"\nmodel = "models/${id}.vrm"\nanimpack = "${animpack}"\n`);
+  };
+  ch("src_girl", "src-anims");
+  ch("new_girl", "builtin:nayu-anims");
+  const src = path.join(pack, "animpacks", "src-anims");
+  fs.mkdirSync(path.join(src, "clips", "mixamo"), { recursive: true });
+  fs.writeFileSync(path.join(src, "animpack.toml"), '[animpack]\nkind = "vrm"\nname = "Src"\nuid = "local:src-anims"\n');
+  fs.writeFileSync(path.join(src, "clips", "mixamo", "wave.fbx"), "clip");
+  assert.deepEqual(copyAnimsFrom("new_girl", "src_girl"), { pack: "new_girl-anims" });
+  const dst = path.join(pack, "animpacks", "new_girl-anims");
+  const toml = fs.readFileSync(path.join(dst, "animpack.toml"), "utf8");
+  assert.ok(toml.includes('uid = "local:new_girl-anims"') && toml.includes('name = "new_girl (src_girl)"'));
+  // the source's own file is untouched, the clip is the same file (a link) where links can be made
+  assert.ok(fs.readFileSync(path.join(src, "animpack.toml"), "utf8").includes('uid = "local:src-anims"'));
+  assert.equal(fs.readFileSync(path.join(dst, "clips", "mixamo", "wave.fbx"), "utf8"), "clip");
+  const c = fs.readFileSync(path.join(pack, "characters", "new_girl", "character.toml"), "utf8");
+  assert.ok(c.includes('animpack = "new_girl-anims"') && c.includes('addons = ["anim-studio"]'));
+});

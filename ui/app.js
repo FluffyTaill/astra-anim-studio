@@ -6,6 +6,10 @@ const I18N = {
     chars: "Кто носит анимации студии", charsHint: "Отметь персонажей — студия подключается к ним как дополнение, их собственный набор не меняется.",
     builtin: "Сейчас надет встроенный персонаж — к нему нельзя подключить дополнение. В Astra → Модель → Персонажи нажми «Добавить персонажа» (копия встроенного) и надень её, затем отметь её здесь.",
     noChars: "Персонажей VRM не найдено. Создай персонажа в Astra → Модель → Персонажи.",
+    copyTitle: "Все анимации от другого персонажа", copyFrom: "взять у", copyTo: "для", copyBtn: "Скопировать",
+    copyHint: "Новому персонажу — весь набор другого: состояния, клипы, мимика, значки, работа, сон. Файлы не копируются, а связываются (место не тратится); прежний набор персонажа сохраняется в папке студии backups. Потом — «Применить».",
+    copyDone: (p) => `Готово: у персонажа свой набор «${p}». Нажми «Применить».`,
+    forWhom: "Кому",
     active: "сейчас надет",
     anims: "Анимации", none: "Пока пусто. Нажми «Добавить анимацию» — подойдут .vrma, .fbx (Mixamo) и .glb.",
     show: "▶ Показать", showing: "Показываю…", shown: "Аватар перезапущен и играет анимацию (вместо приветствия). Изменения применены.",
@@ -88,6 +92,10 @@ const I18N = {
     chars: "Who wears the studio animations", charsHint: "Tick characters — the studio is attached to them as an add-on, their own pack stays untouched.",
     builtin: "A built-in character is worn now — add-ons can't be attached to it. In Astra → Model → Characters click “Add character” (a copy of the built-in), wear it, then tick it here.",
     noChars: "No VRM characters found. Create one in Astra → Model → Characters.",
+    copyTitle: "All animations from another character", copyFrom: "take from", copyTo: "for", copyBtn: "Copy",
+    copyHint: "Give a new character another one's whole pack: states, clips, faces, icons, work, sleep. Files are linked, not copied (no room taken); the character's old pack is kept in the studio's backups folder. Then — Apply.",
+    copyDone: (p) => `Done: the character has a pack of her own, “${p}”. Click Apply.`,
+    forWhom: "For",
     active: "worn now",
     anims: "Animations", none: "Nothing yet. Click “Add animation” — .vrma, .fbx (Mixamo) and .glb work.",
     show: "▶ Show", showing: "Showing…", shown: "The avatar restarted and plays the animation (instead of the greeting). Changes applied.",
@@ -227,6 +235,11 @@ function render() {
         <div class="switch ${c.attached ? "on" : ""}"></div>
         <div>${esc(c.name)} ${c.active ? `<small>· ${T("active")}</small>` : ""}</div>
       </div>`).join("")}</div>` : `<div class="muted">${T("noChars")}</div>`}
+    ${ch.list.length > 1 ? `<div class="row" style="margin-top:10px;flex-wrap:wrap" title="${esc(T("copyHint"))}"><b>${T("copyTitle")}:</b>
+      ${T("copyFrom")} <select class="text" style="width:auto" id="copySrc">${ch.list.filter((c) => c.animpack && !c.animpack.includes(":")).map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}</select>
+      ${T("copyTo")} <select class="text" style="width:auto" id="copyDst">${ch.list.map((c) => `<option value="${esc(c.id)}" ${c.active ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
+      <button class="btn" onclick="copyAnims()">${T("copyBtn")}</button></div>
+      <div class="muted" style="margin-top:4px">${T("copyHint")}</div>` : ""}
   </div>
   <div class="card">
     <h2>${T("anims")}</h2>
@@ -327,6 +340,9 @@ function animRow(a) {
         <div class="opt" title="${esc(T("timesHint"))}">${T("times")}:
           ${PERIODS.map((p) => `<span class="chip ${timesOf(a).includes(p) ? "on" : ""}" onclick="toggleTime('${a.id}', '${p}')">${T(p)}</span>`).join("")}
         </div>
+        ${st.characters.list.filter((c) => c.attached).length > 1 ? `<div class="opt">${T("forWhom")}:
+          ${st.characters.list.filter((c) => c.attached).map((c) => `<span class="chip ${(a.skip || []).includes(c.id) ? "" : "on"}" onclick="toggleWho('${a.id}', '${esc(c.id)}')">${esc(c.name)}</span>`).join("")}
+        </div>` : ""}
       </div>
       <div class="opts">
         <div class="opt"><div class="switch ${a.inplace ? "on" : ""}" onclick="upd('${a.id}', {inplace: ${!a.inplace}})"></div>${T("inplace")}</div>
@@ -650,6 +666,23 @@ async function del(id) {
     await call("deleteAnim", { id });
     dirty = true;
     banner = null;
+  } catch (e) {
+    banner = { cls: "err", text: e.message };
+  }
+  await refresh();
+}
+async function toggleWho(id, who) {
+  const a = st.anims.find((x) => x.id === id);
+  const skip = a.skip || [];
+  await upd(id, { skip: skip.includes(who) ? skip.filter((x) => x !== who) : [...skip, who] });
+}
+async function copyAnims() {
+  const source = document.getElementById("copySrc").value, target = document.getElementById("copyDst").value;
+  if (!source || !target || source === target) return;
+  try {
+    const r = await call("copyAnims", { source, target });
+    banner = { cls: "ok", text: T("copyDone")(r.pack) };
+    dirty = true;
   } catch (e) {
     banner = { cls: "err", text: e.message };
   }
