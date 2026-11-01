@@ -21,6 +21,8 @@ import * as import_node_zlib from "node:zlib";
 import * as import_node_child_process from "node:child_process";
 import { plugin, s, tool } from "astra-plugin-sdk";
 import { FX_SPRITES } from "./fx_sprites";
+import { unitypackageAnims, parseAnim, animToVrma, movedBones } from "./unityanim";
+import * as import_node_os from "node:os";
 // Quaternius' Universal Animation Library, Walk_Loop alone (CC0 1.0): the walk that works out of the box
 import WALK_GLB from "../assets/walk_ual.glb";
 // the holographic panels she works on (tools/gen_work_props.py)
@@ -39,7 +41,7 @@ var ORIG = import_node_path.join(CLIPS, "orig");
 var DB_PATH = import_node_path.join(STUDIO, "studio.json");
 var PACK_ID = "anim-studio";
 var BANDS = ["slow", "mid", "fast"];
-var EXTS = [".vrma", ".fbx", ".glb"];
+var EXTS = [".vrma", ".fbx", ".glb", ".anim", ".unitypackage"];
 // parts of the day, by the hour they start: morning 5–12, day 12–18, evening 18–24, night 0–5
 var PERIODS = ["morning", "day", "evening", "night"];
 var PERIOD_HOURS = { morning: [5, 12], day: [12, 18], evening: [18, 24], night: [0, 5] };
@@ -952,6 +954,14 @@ function inspectFile(path) {
   const ext = import_node_path.extname(path).toLowerCase();
   if (!import_node_fs.existsSync(path)) throw new Error(`file not found: ${path}`);
   if (!EXTS.includes(ext)) throw new Error("unsupported");
+  if (ext === ".anim" || ext === ".unitypackage") {
+    const animations = unityAnims(path).map(({ name, anim }) => {
+      const moved = movedBones(anim);
+      return { name, duration: Math.round(anim.length * 100) / 100, pose: anim.length < 0.05, hands: ![...moved].some((b) => !/(Thumb|Index|Middle|Ring|Little)/.test(b)) };
+    });
+    if (!animations.length) throw new Error("noanims");
+    return { kind: "unity", animations, humanoid: true };
+  }
   if (ext === ".fbx") {
     const info = fbxInfo(import_node_fs.readFileSync(path));
     return { kind: "fbx", animations: [{ name: import_node_path.basename(path, ext), duration: info.duration }], humanoid: info.humanoid };
@@ -971,6 +981,27 @@ function inspectFile(path) {
     return { kind: "vrma", animations: [{ name: import_node_path.basename(path, ext), duration }], humanoid: true };
   }
   return { kind: "glb", animations: anims, humanoid: true };
+}
+
+// The humanoid animations of a Unity file: one .anim, or every .anim in a .unitypackage (by file
+// name; a repeated name gets a number). Ones that are not Humanoid (generic, blend shapes) are left out.
+function unityAnims(path) {
+  const buf = import_node_fs.readFileSync(path);
+  const texts = import_node_path.extname(path).toLowerCase() === ".anim" ? [{ path, text: buf.toString("utf8") }] : unitypackageAnims(buf);
+  const out = [], seen = new Map();
+  for (const t of texts) {
+    let anim;
+    try {
+      anim = parseAnim(t.text);
+    } catch {
+      continue;
+    }
+    const base = import_node_path.basename(t.path).replace(/\.anim$/i, "");
+    const n = (seen.get(base) || 0) + 1;
+    seen.set(base, n);
+    out.push({ name: n > 1 ? `${base} (${n})` : base, anim });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
 
 function uniqueId(db, base) {
@@ -1072,6 +1103,21 @@ function cleanTimes(times) {
 
 function importFile({ path, picks, inplace, title, times, expr, fingers }) {
   const info = inspectFile(path);
+  if (info.kind === "unity") {
+    const dir = import_node_fs.mkdtempSync(import_node_path.join(import_node_os.tmpdir(), "anim-studio-unity-"));
+    const added = [];
+    try {
+      for (const { name, anim } of unityAnims(path)) {
+        if (picks && !picks.includes(name)) continue;
+        const file = import_node_path.join(dir, `${slug(name) || "pose"}.vrma`);
+        import_node_fs.writeFileSync(file, animToVrma(anim, { glbAdder, writeGlb }));
+        added.push(...importFile({ path: file, inplace, title: name, times, expr, fingers }).added);
+      }
+    } finally {
+      import_node_fs.rmSync(dir, { recursive: true, force: true });
+    }
+    return { added, humanoid: true };
+  }
   const db = loadDb();
   const ext = import_node_path.extname(path).toLowerCase();
   const fileBase = uniqueId(db, import_node_path.basename(path));
@@ -2929,7 +2975,7 @@ export const app = plugin({
       getState: async (_p, ctx) => getState(ctx),
       pickFile: async () => ({
         // a top-most owner keeps the dialog in front of the Astra window
-        path: await powershell("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $o=New-Object System.Windows.Forms.Form -Property @{TopMost=$true;ShowInTaskbar=$false;WindowState='Minimized'}; $d=New-Object System.Windows.Forms.OpenFileDialog; $d.Filter='Animations (*.vrma;*.fbx;*.glb)|*.vrma;*.fbx;*.glb|All files (*.*)|*.*'; if($d.ShowDialog($o) -eq 'OK'){Write-Output $d.FileName}; $o.Dispose()", 600000)
+        path: await powershell("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $o=New-Object System.Windows.Forms.Form -Property @{TopMost=$true;ShowInTaskbar=$false;WindowState='Minimized'}; $d=New-Object System.Windows.Forms.OpenFileDialog; $d.Filter='Animations (*.vrma;*.fbx;*.glb;*.anim;*.unitypackage)|*.vrma;*.fbx;*.glb;*.anim;*.unitypackage|All files (*.*)|*.*'; if($d.ShowDialog($o) -eq 'OK'){Write-Output $d.FileName}; $o.Dispose()", 600000)
       }),
       inspectFile: async (p) => inspectFile(String(p.path || "")),
       importFile: async (p) => importFile(p),
@@ -3143,5 +3189,5 @@ export const app = plugin({
   healthCheck: () => ({ healthy: true, status: "ok" })
 });
 // for test/*.test.mjs
-export const internals = { buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf, mouseChoice, addonFor, copyAnimsFrom, syncCharAddons, loadDb, saveDb, writePack, importFile };
+export const internals = { inspectFile, unityAnims, buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf, mouseChoice, addonFor, copyAnimsFrom, syncCharAddons, loadDb, saveDb, writePack, importFile };
 if (require.main === module) app.run();

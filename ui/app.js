@@ -24,7 +24,9 @@ const I18N = {
     imp: "Добавить анимацию", impTitle: "Название", impPick: "Какие анимации взять из файла", impInplace: "Закрепить на месте (не уходит за край окна) — рекомендуется для танцев",
     impNotHuman: "В файле не найден человеческий скелет (Hips). Анимация может не подойти аватару.",
     impOk: "Добавить", cancel: "Отмена", added: (n) => `Добавлено: ${n}. Теперь выбери, когда играть, и нажми «Применить».`,
-    unsupported: "Этот файл не подходит: нужен .vrma, .fbx (Binary) или .glb с анимациями.",
+    unsupported: "Этот файл не подходит: нужен .vrma, .fbx (Binary), .glb с анимациями или Humanoid-анимация Unity (.anim, .unitypackage).",
+    impUnity: "Анимации Unity (Humanoid) переводятся в VRMA. Поза станет клипом на 3 секунды — длину и скорость можно поменять потом.",
+    impPose: "поза", impHands: "только пальцы — жест рук", impAll: "все", impNone: "ни одной",
     settings: "Танцы под музыку", reroll: "Менять танец каждые", to: "–",
     times: "Время", morning: "утро", day: "день", evening: "вечер", night: "ночь", anyTime: "в любое время",
     impTimes: "Когда играть (от скуки и под музыку)", lastTime: "Хотя бы одна часть суток должна остаться",
@@ -110,7 +112,9 @@ const I18N = {
     imp: "Add animation", impTitle: "Title", impPick: "Which animations to take from the file", impInplace: "Lock in place (does not slide out of the window) — recommended for dances",
     impNotHuman: "No humanoid skeleton (Hips) found in the file. It may not fit the avatar.",
     impOk: "Add", cancel: "Cancel", added: (n) => `Added: ${n}. Now choose when to play it and click “Apply”.`,
-    unsupported: "This file won't work: use .vrma, .fbx (Binary) or .glb with animations.",
+    unsupported: "This file won't work: use .vrma, .fbx (Binary), .glb with animations or a Unity Humanoid animation (.anim, .unitypackage).",
+    impUnity: "Unity (Humanoid) animations become VRMA. A pose becomes a 3-second clip — change its length and speed later.",
+    impPose: "pose", impHands: "fingers only — a hand gesture", impAll: "all", impNone: "none",
     settings: "Dancing to music", reroll: "Switch dance every", to: "–",
     times: "Time", morning: "morning", day: "day", evening: "evening", night: "night", anyTime: "any time",
     impTimes: "When to play it (when bored and to music)", lastTime: "At least one part of the day has to stay",
@@ -780,15 +784,19 @@ ${why}` };
     return render();
   }
   const name = path.split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
+  // several animations in one file: pick which
+  const multi = info.kind === "glb" || info.kind === "unity";
   const bg = document.createElement("div");
   bg.className = "modal-bg";
   bg.innerHTML = `<div class="modal">
     <h3>${T("imp")}</h3>
     <div class="muted" style="margin-bottom:10px">${esc(path)}</div>
     ${info.humanoid ? "" : `<div class="notice">${T("impNotHuman")}</div>`}
-    ${info.kind === "glb" ? `<div class="muted">${T("impPick")}</div>
+    ${info.kind === "unity" ? `<div class="notice">${T("impUnity")}</div>` : ""}
+    ${multi ? `<div class="row" style="justify-content:space-between"><span class="muted">${T("impPick")}</span>
+        ${info.animations.length > 3 ? `<span class="row"><button class="btn" id="impAll">${T("impAll")}</button><button class="btn" id="impNone">${T("impNone")}</button></span>` : ""}</div>
       <div style="max-height:300px;overflow:auto;margin:6px 0 10px">${info.animations.map((a, i) => `
-        <label><input type="checkbox" class="pick" value="${esc(a.name)}" ${i < 1 ? "checked" : ""}> ${esc(a.name)} <span class="muted">${a.duration} ${T("sec")}</span></label>`).join("")}</div>`
+        <label><input type="checkbox" class="pick" value="${esc(a.name)}" ${i < 1 ? "checked" : ""}> ${esc(a.name)} <span class="muted">${a.pose ? T("impPose") : `${a.duration} ${T("sec")}`}${a.hands ? ` · ${T("impHands")}` : ""}</span></label>`).join("")}</div>`
       : `<div class="muted">${T("impTitle")}</div><input class="text" id="impTitle" value="${esc(name)}" style="margin:6px 0 10px">`}
     <div class="muted">${T("impTimes")}</div>
     <div class="row" style="margin:6px 0 4px">${PERIODS.map((p) => `<span class="chip on" data-time="${p}">${T(p)}</span>`).join("")}</div>
@@ -796,7 +804,7 @@ ${why}` };
     ${info.kind === "glb" ? "" : `
     <div class="row" style="margin:6px 0">${T("impFace")}
       <select class="text" style="width:auto" id="impExpr">${["", ...EXPRESSIONS].map((e) => `<option value="${e}">${e ? T(e) : T("faceNone")}</option>`).join("")}</select></div>
-    <label><input type="checkbox" id="impFingers" checked> ${T("impFingers")}</label>`}
+    <label><input type="checkbox" id="impFingers" ${info.kind === "unity" ? "" : "checked"}> ${T("impFingers")}</label>`}
     <label><input type="checkbox" id="impInplace" checked> ${T("impInplace")}</label>
     <div class="row" style="justify-content:flex-end;margin-top:14px">
       <button class="btn" id="impCancel">${T("cancel")}</button>
@@ -804,6 +812,11 @@ ${why}` };
     </div></div>`;
   document.body.appendChild(bg);
   bg.querySelector("#impCancel").onclick = () => bg.remove();
+  const all = (on) => bg.querySelectorAll(".pick").forEach((x) => (x.checked = on));
+  if (bg.querySelector("#impAll")) {
+    bg.querySelector("#impAll").onclick = () => all(true);
+    bg.querySelector("#impNone").onclick = () => all(false);
+  }
   for (const chip of bg.querySelectorAll("[data-time]")) {
     chip.onclick = () => {
       if (chip.classList.contains("on") && bg.querySelectorAll("[data-time].on").length === 1) return toast(T("lastTime"));
@@ -815,7 +828,7 @@ ${why}` };
     const times = [...bg.querySelectorAll("[data-time].on")].map((x) => x.dataset.time);
     const params = { path, title: bg.querySelector("#impTitle")?.value, inplace: bg.querySelector("#impInplace")?.checked, times,
       expr: bg.querySelector("#impExpr")?.value || undefined, fingers: bg.querySelector("#impFingers")?.checked ? 20 : 0 };
-    if (info.kind === "glb") {
+    if (multi) {
       if (!picks.length) return;
       params.picks = picks;
     }
