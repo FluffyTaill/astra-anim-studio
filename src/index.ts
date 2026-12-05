@@ -1148,7 +1148,31 @@ function writePack(db, previewId, quietGreet) {
   if (measureTempos(db)) saveDb(db);
   import_node_fs.mkdirSync(CLIPS, { recursive: true });
   import_node_fs.writeFileSync(import_node_path.join(STUDIO, "animpack.toml"), buildToml(db, previewId, undefined, quietGreet));
+  for (const c of listCharacters().list) {
+    try {
+      unwearStudioPack(c.id);
+    } catch {}
+  }
   writeBaseFx(db, previewId);
+}
+
+// The studio's pack chosen in Astra as a character's whole animation set (Settings → Characters → ⋯)
+// leaves her with the studio's animations alone, looping: no sitting on a window's edge, no stroking.
+// It is an add-on, so she gets her set back — the one named before, else the built-in — and wears it
+// on top.
+function unwearStudioPack(id) {
+  const c = readCharacter(id);
+  if (c.animpack !== PACK_ID) return false;
+  let before = "";
+  try {
+    before = /^\s*animpack\s*=\s*"([^"]*)"/m.exec(import_node_fs.readFileSync(c.file + ".before-anim-studio", "utf8"))?.[1] || "";
+  } catch {}
+  if (before === PACK_ID) before = "";
+  if (!import_node_fs.existsSync(c.file + ".before-anim-studio")) import_node_fs.copyFileSync(c.file, c.file + ".before-anim-studio");
+  const text = before ? c.text.replace(/^(\s*animpack\s*=\s*)"[^"]*"/m, `$1${tomlStr(before)}`) : c.text.replace(/^\s*animpack\s*=.*\r?\n?/m, "");
+  import_node_fs.writeFileSync(c.file, text);
+  setAttached(id, true);
+  return true;
 }
 
 // ── smooth dances ───────────────────────────────────────────────────────────
@@ -1231,7 +1255,7 @@ function smoothDanceAddon(now, reroll, sync) {
 // or dances.
 var FX_ICONS = {
   hearts: { prop: "builtin:nayu-anims/heart.png", emit: { offset: [0, 0.02, 0.1], radius: 0.08, arc: [30, 150], depth: 0.05, rate: [3, 4], burst: 3, max: 16, life: [1.2, 1.8], speed: [0.05, 0.1], rise: 0.12, drag: 1, size: [0.045, 0.065], pop: 0.2, fade: 0.45, tilt: [-20, 20], sway: 12, sway_hz: 1.4 } },
-  sparkle: { prop: "builtin:nayu-anims/sparkle.png", emit: { axes: "view", shape: "box", offset: [0, 0.08, 0.05], area: [0.42, 0.3], depth: 0.08, rate: [5, 7], burst: 4, max: 14, life: [0.5, 0.9], speed: [0, 0], rise: 0.03, size: [0.05, 0.08], pop: 0.25, fade: 0.25, tilt: [0, 0] } },
+  sparkle: { prop: "sparkle", emit: { axes: "view", shape: "box", offset: [0, 0.08, 0.05], area: [0.42, 0.3], depth: 0.08, rate: [5, 7], burst: 4, max: 14, life: [0.5, 0.9], speed: [0, 0], rise: 0.03, size: [0.05, 0.08], pop: 0.25, fade: 0.25, tilt: [0, 0] } },
   sweat: { prop: "sweat", emit: { axes: "view", shape: "box", offset: [0.1, 0.08, 0.12], area: [0.01, 0.01], depth: 0, rate: [0.7, 0.9], burst: 1, max: 2, life: [1.6, 2], speed: [0, 0], rise: -0.03, size: [0.06, 0.07], pop: 0.15, fade: 0.4, tilt: [-10, -10] } },
   zzz: { prop: "zzz", emit: { axes: "view", shape: "box", offset: [0.1, 0.12, 0.12], area: [0.02, 0.02], depth: 0, rate: [1.2, 1.5], burst: 1, max: 5, life: [1.8, 2.2], speed: [0, 0], rise: 0.1, wind: [0.04, 0.06], size: [0.06, 0.09], pop: 0.2, fade: 0.5, tilt: [-15, 15], sway: 8, sway_hz: 0.8 } },
   question: { prop: "question", emit: { axes: "view", shape: "box", offset: [0, 0.22, 0.1], area: [0.16, 0.03], depth: 0, rate: [0.9, 1.2], burst: 1, max: 3, life: [1.5, 2], speed: [0, 0], rise: 0.03, size: [0.08, 0.1], pop: 0.3, fade: 0.4, tilt: [-15, 15], sway: 10, sway_hz: 1 } },
@@ -1245,6 +1269,10 @@ var fnum = (x) => { const t = String(Math.round(Number(x) * 1000) / 1000); retur
 var tomlVal = (v, k = "") => (typeof v === "string" ? tomlStr(v) : FX_INTS.has(k) ? String(Math.round(v))
   : Array.isArray(v) ? `[${v.map(fnum).join(", ")}]` : fnum(v));
 var fxPropName = (p) => "as_fx_" + (p.startsWith("builtin:") ? p.replace(/^.*\/(\w+)\.png$/, "$1") : p);
+// Built-in pictures Astra stopped carrying (sparkle.png left in 0.2.8), drawn by the studio instead: a
+// pack that still names one keeps the row but shows nothing.
+var RETIRED_BUILTINS = { "builtin:nayu-anims/sparkle.png": "sparkle" };
+var unretire = (text) => text.replace(/^(\s*file\s*=\s*")(builtin:[^"]+)"/gm, (m, head, f) => (RETIRED_BUILTINS[f] ? `${head}${FX_DIR}/${RETIRED_BUILTINS[f]}.png"` : m));
 
 // The face an effect can hold: one preset for the whole animation — the strongest of the editor's
 // face keys when it has them (they are written into the VRMA too, which the engine does not show),
@@ -1308,18 +1336,14 @@ function engineFile() {
   throw new Error("Не нашёл программу аватара Astra (astra-avatar-engine.exe)");
 }
 
-// In the engine each built-in pack is stored as its id, its name and its text, one after another,
-// and every text opens with "# The built-in …".
-function builtinPackText(pack) {
-  const bin = import_node_fs.readFileSync(engineFile());
+// Every built-in pack's text is stored in the engine as is, and opens with "# The built-in …". Up to
+// Astra 0.2.7 its id and name came right before it; from 0.2.8 they need not, and then the pack is
+// the one built-in 3D (vrm) pack there is.
+function builtinPackText(pack, bin = import_node_fs.readFileSync(engineFile())) {
   const id = Buffer.from(pack), marker = Buffer.from("# The built-in ");
   const isText = (b) => b === 9 || b === 10 || b === 13 || (b >= 32 && b !== 127);
-  for (let from = 0; ; ) {
-    const at = bin.indexOf(id, from);
-    if (at < 0) break;
-    from = at + 1;
-    const start = bin.indexOf(marker, at);
-    if (start < 0 || start - at > 200) continue;
+  const vrmPack = (text) => /^\[animpack\]/m.test(text) && /^\[\[clips\]\]/m.test(text) && /^kind\s*=\s*"vrm"/m.test(text);
+  const textAt = (start) => {
     let end = start;
     while (end < bin.length && isText(bin[end])) end++;
     const next = bin.indexOf(marker, start + 1);
@@ -1328,8 +1352,23 @@ function builtinPackText(pack) {
     // the next pack's id and name run on after this one's last line
     const nl = text.lastIndexOf("\n");
     if (nl > 0 && !/[=#\]]/.test(text.slice(nl + 1))) text = text.slice(0, nl + 1);
-    if (/^\[animpack\]/m.test(text) && /^\[\[clips\]\]/m.test(text) && /^kind\s*=\s*"vrm"/m.test(text)) return text;
+    return text;
+  };
+  for (let from = 0; ; ) {
+    const at = bin.indexOf(id, from);
+    if (at < 0) break;
+    from = at + 1;
+    const start = bin.indexOf(marker, at);
+    if (start < 0 || start - at > 200) continue;
+    const text = textAt(start);
+    if (vrmPack(text)) return text;
   }
+  const found = [];
+  for (let at = bin.indexOf(marker); at >= 0; at = bin.indexOf(marker, at + 1)) {
+    const text = textAt(at);
+    if (vrmPack(text)) found.push(text);
+  }
+  if (pack === "builtin:nayu-anims" && found.length === 1) return found[0];
   throw new Error("Не нашёл встроенный набор в Astra — возможно, у тебя другая версия Astra");
 }
 
@@ -1337,7 +1376,7 @@ function makeOwnPack(charId = activeCharacter()) {
   const c = readCharacter(charId);
   const pack = packOf(c);
   if (c.kind !== "vrm" || !pack.startsWith("builtin:")) throw new Error("У этого персонажа уже свой набор анимаций");
-  const base = builtinPackText(pack);
+  const base = unretire(builtinPackText(pack));
   const stem = (charId.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "character") + "-anims";
   let id = stem;
   for (let n = 2; import_node_fs.existsSync(import_node_path.join(PACK_ROOT, "animpacks", id)); n++) id = `${stem}-${n}`;
@@ -1482,8 +1521,8 @@ function writeBaseFx(db, previewId) {
   for (const f of files) {
     try {
       const text = import_node_fs.readFileSync(f, "utf8");
-      const next = smoothDanceText(withBaseFx(text, anims, previewId, walkMade, workKinds, db.sleep.on) || text, db.smoothDance !== false,
-        danceReroll(db, anims.filter((a) => atTime(a, currentPeriod()))));
+      const next = unretire(smoothDanceText(withBaseFx(text, anims, previewId, walkMade, workKinds, db.sleep.on) || text, db.smoothDance !== false,
+        danceReroll(db, anims.filter((a) => atTime(a, currentPeriod())))));
       const root = import_node_path.dirname(f);
       // her clips first, so the pack never names a file that is not there yet
       const clipDir = import_node_path.join(root, ...BASE_DIR.split("/"));
