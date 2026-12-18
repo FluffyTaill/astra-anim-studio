@@ -1500,6 +1500,42 @@ function withBaseFx(text, anims, previewId = "", walkMade = {}, workKinds = [], 
   return t;
 }
 
+// The packs the studio once wrote (its block in them, or the copy it keeps beside them) still name a
+// picture Astra no longer carries when they were written before it left, and the engine complains
+// about every one of them, worn or not. Point them at the studio's own drawing. Others' packs stay
+// as they are.
+function repairRetired(root = PACK_ROOT) {
+  const fixed = [];
+  const dir = import_node_path.join(root, "animpacks");
+  let ids = [];
+  try {
+    ids = import_node_fs.readdirSync(dir);
+  } catch {
+    return fixed;
+  }
+  for (const id of ids) {
+    const f = import_node_path.join(dir, id, "animpack.toml");
+    try {
+      const text = import_node_fs.readFileSync(f, "utf8");
+      if (!Object.keys(RETIRED_BUILTINS).some((b) => text.includes(b))) continue;
+      if (!text.includes(FX_BEGIN) && !import_node_fs.existsSync(`${f}.before-anim-studio`) && !/made by Anim Studio/.test(text)) continue;
+      const next = unretire(text);
+      if (next === text) continue;
+      const fx = import_node_path.join(dir, id, ...FX_DIR.split("/"));
+      import_node_fs.mkdirSync(fx, { recursive: true });
+      for (const n of new Set(Object.values(RETIRED_BUILTINS))) {
+        const png = import_node_path.join(fx, `${n}.png`);
+        if (!import_node_fs.existsSync(png)) import_node_fs.writeFileSync(png, Buffer.from(FX_SPRITES[n], "base64"));
+      }
+      const backup = `${f}.before-anim-studio`;
+      if (!import_node_fs.existsSync(backup)) import_node_fs.copyFileSync(f, backup);
+      import_node_fs.writeFileSync(f, next);
+      fixed.push(id);
+    } catch {} // a pack that cannot be read or written is left as it was
+  }
+  return fixed;
+}
+
 // Write the block into the own pack of every character wearing the studio (a pack two of them share
 // gets it once), with the files it names: icons, and the clips of the animations put in it. The
 // first time a pack is touched, a copy of it is kept beside it.
@@ -2852,6 +2888,10 @@ export const app = plugin({
   },
   onStart: async (ctx) => {
     startWatch(ctx);
+    try {
+      const fixed = repairRetired();
+      if (fixed.length) void ctx.info(`Anim Studio: repaired a missing built-in picture in ${fixed.join(", ")}`).catch(() => {});
+    } catch {}
     // Astra may have been closed since another part of the day began
     setTimeout(() => timeTick().catch(() => {}), 15000).unref();
     setInterval(() => timeTick().catch(() => {}), 30000).unref();
@@ -3079,5 +3119,5 @@ export const app = plugin({
   healthCheck: () => ({ healthy: true, status: "ok" })
 });
 // for test/*.test.mjs
-export const internals = { buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf, mouseChoice };
+export const internals = { repairRetired, buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf, mouseChoice };
 if (require.main === module) app.run();
