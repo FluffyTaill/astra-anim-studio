@@ -21,6 +21,7 @@ import * as import_node_zlib from "node:zlib";
 import * as import_node_child_process from "node:child_process";
 import { plugin, s, tool } from "astra-plugin-sdk";
 import { FX_SPRITES } from "./fx_sprites";
+import STICKER_PS from "./sticker.ps1";
 import { unitypackageAnims, parseAnim, animToVrma, movedBones } from "./unityanim";
 import * as import_node_os from "node:os";
 // Quaternius' Universal Animation Library, Walk_Loop alone (CC0 1.0): the walk that works out of the box
@@ -2120,6 +2121,7 @@ var pick = (a) => a[Math.floor(Math.random() * a.length)];
 var minutes = (lo, hi) => (lo + Math.random() * (hi - lo)) * 60000;
 
 async function lifeReact(ctx, cfg, phrase, state) {
+  if (posing()) return;  // she is posing for stickers
   const words = LIFE_PHRASES[ctx.language === "ru" ? "ru" : "en"];
   if (phrase && cfg.voice) await ctx.fireTrigger("anim_say", { text: pick(words[phrase]) }).catch(() => {});
   // in work mode she sits and types — standing up for a stretch would break that
@@ -2133,6 +2135,7 @@ async function lifeReact(ctx, cfg, phrase, state) {
 }
 
 async function lifeTick(ctx) {
+  if (posing()) return;  // she is posing for stickers
   const cfg = loadDb().life;
   if (!cfg.on) return;
   const { idleSec, proc } = activity;
@@ -2504,6 +2507,7 @@ async function walkPlace() {
 }
 
 async function walkAct(ctx, what, id) {
+  if (posing()) return;  // she is posing for stickers
   if (walk.busy || avatarBusy) return { ok: false, note: "busy" };
   walk.busy = true;
   try {
@@ -2731,6 +2735,7 @@ function playableNow(db, state) {
 }
 
 async function mouseTick(ctx) {
+  if (posing()) return;  // she is posing for stickers
   const db = loadDb(), m = db.mouse;
   if (!m.on || walk.busy || avatarBusy || dozing.on || GAMES.has(activity.proc)) return;
   const now = Date.now();
@@ -2805,6 +2810,7 @@ function nightNow(s, h = new Date().getHours()) {
 }
 
 async function sleepTick(ctx) {
+  if (posing()) return;  // she is posing for stickers
   const db = loadDb(), s = db.sleep;
   if (dozing.on) {
     if (activity.idleSec >= 3) return;
@@ -2824,6 +2830,7 @@ async function sleepTick(ctx) {
 var work = { pos: 0, log: "", state: "", kind: "", pending: "", failed: false };
 
 async function workTick(ctx) {
+  if (posing()) return;  // she is posing for stickers
   const db = loadDb();
   let text = "";
   try {
@@ -3000,6 +3007,113 @@ function editedAnim(a, p = {}) {
 }
 
 // ── state for the page ──────────────────────────────────────────────────────
+
+// ── stickers: the avatar in a pose, shot with a transparent background, for Telegram ──
+// For each pose: she plays it, holds a moment, and sticker.ps1 shoots her window over a black and a white
+// sheet — the difference is the transparency. 512×512 PNG, an optional caption, emoji for the sticker bot.
+var STICKERS = import_node_path.join(import_node_os.homedir(), "Documents", "Anim Studio", "stickers");
+// suggested poses: Astra's usual state names and words for them; only the ones her pack has are offered
+var STICKER_IDEAS = [
+  { state: "hello", text: "Привет!", emoji: "👋" }, { state: "wave", text: "Привет!", emoji: "👋" }, { state: "shy", text: "Ой…", emoji: "😳" },
+  { state: "think", text: "Хм…", emoji: "🤔" }, { state: "clap", text: "Ура!", emoji: "👏" }, { state: "yay", text: "Ура!", emoji: "🎉" },
+  { state: "excited", text: "Вау!", emoji: "🤩" }, { state: "sad", text: "Грустно", emoji: "😢" }, { state: "yawn", text: "Спать…", emoji: "😴" },
+  { state: "heart", text: "Люблю!", emoji: "❤️" }, { state: "peace", text: "", emoji: "✌️" }, { state: "spin", text: "", emoji: "💃" },
+  { state: "stretch", text: "Устала", emoji: "🥱" }, { state: "relief", text: "Фух!", emoji: "😮‍💨" }, { state: "shrug", text: "Ну…", emoji: "🤷" },
+  { state: "angry", text: "Хмф!", emoji: "😤" }, { state: "laugh", text: "Ха-ха!", emoji: "😂" }, { state: "idle", text: "", emoji: "🙂" }
+];
+// the states her pack has (own pack — read from it; built in — the usual ones) and Anim Studio's own
+function stickerStates() {
+  const have = new Set();
+  const f = basePackFile();
+  try {
+    if (f) for (const m of import_node_fs.readFileSync(f, "utf8").matchAll(/^\[states\.([^\].]+)\]/gm)) have.add(m[1]);
+  } catch {}
+  const own = loadDb().anims.filter((a) => a.enabled !== false).map((a) => ({ state: "as_" + a.id, title: a.title }));
+  const known = STICKER_IDEAS.filter((x) => (f ? have.has(x.state) : true));
+  return { ideas: known, own, builtIn: !f, all: [...have].sort(), folder: STICKERS };
+}
+var stickerJob = { state: "idle", done: 0, total: 0, files: [], folder: "", error: "" };
+// The shooter: one PowerShell for the whole set, compiled before the first pose, so each shot is taken
+// the moment it is asked for (a pose lasts a second or two)
+function startShooter() {
+  const file = import_node_path.join(import_node_os.tmpdir(), "anim-studio-sticker.ps1");
+  import_node_fs.writeFileSync(file, "\ufeff" + STICKER_PS, "utf8");
+  const p = import_node_child_process.spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-File", file],
+    { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ST_SIZE: "512" } });
+  const waiting = [];
+  let buf = "", err = "";
+  p.stdout.setEncoding("utf8");
+  p.stdout.on("data", (d) => {
+    buf += d;
+    let k;
+    while ((k = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, k).trim();
+      buf = buf.slice(k + 1);
+      if (line) waiting.shift()?.(line);
+    }
+  });
+  p.stderr.on("data", (d) => (err = (err + d).slice(-400)));
+  p.on("exit", () => { for (const w of waiting.splice(0)) w(`err|${err.trim().split(/\r?\n/).pop() || "снимок не получился"}`); });
+  p.stdin.on("error", () => {});
+  const next = (ms) => new Promise((resolve) => {
+    const t = setTimeout(() => resolve("err|нет ответа"), ms);
+    waiting.push((l) => { clearTimeout(t); resolve(l); });
+  });
+  const ready = next(60000);
+  return {
+    ready,
+    shoot(out, crop, text, mark) {
+      const answer = next(20000);
+      p.stdin.write([out, crop, text, mark].map((x) => String(x).replace(/[\t\r\n]/g, " ")).join("\t") + "\n");
+      return answer.then((line) => {
+        if (line.startsWith("ok")) return line;
+        throw new Error(line === "none" ? "Аватар не запущен: включи его в Astra и попробуй снова." : line.startsWith("err|empty") ? "Аватара не видно на снимке: он за краем экрана или свёрнут." : line.replace(/^err\|/, "") || "снимок не получился");
+      });
+    },
+    close() { try { p.stdin.end(); } catch {} setTimeout(() => { try { p.kill(); } catch {} }, 1500); }
+  };
+}
+// While stickers are being made nothing else moves her: Anim Studio's own life, walks, mouse, sleep and
+// work wait, and a flag file tells other plugins (Companion Life) she is posing
+var POSE_FLAG = import_node_path.join(process.env.APPDATA || "", "astra", "avatar_pose.on");
+var posing = () => stickerJob.state === "running";
+async function makeStickers(ctx, items, crop, holdMs) {
+  const list = (Array.isArray(items) ? items : []).slice(0, 30).map((x) => ({ state: String(x?.state || "").replace(/[^\w.-]/g, "").slice(0, 60), text: String(x?.text || "").replace(/[\r\n\t]/g, " ").trim().slice(0, 24), emoji: String(x?.emoji || "🙂").slice(0, 8) })).filter((x) => x.state);
+  if (!list.length) throw new Error("Выбери хотя бы одну позу.");
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
+  const folder = import_node_path.join(STICKERS, stamp);
+  import_node_fs.mkdirSync(folder, { recursive: true });
+  Object.assign(stickerJob, { state: "running", done: 0, total: list.length, files: [], folder, error: "" });
+  const cropOk = ["full", "waist", "face"].includes(crop) ? crop : "waist";
+  const hold = Math.max(200, Math.min(5000, Number(holdMs) || 900));
+  const shooter = startShooter();
+  try { import_node_fs.writeFileSync(POSE_FLAG, String(Date.now())); } catch {}
+  try {
+    const r = await shooter.ready;
+    if (r !== "ready") throw new Error(r.replace(/^err\|/, "") || "съёмка не запустилась");
+    // she stands still first, so the first pose starts from rest
+    await ctx.fireTrigger("anim_play", { state: "idle" }).catch(() => {});
+    await new Promise((res) => setTimeout(res, 700));
+    for (const [i, x] of list.entries()) {
+      await ctx.fireTrigger("anim_play", { state: x.state }).catch(() => {});
+      await new Promise((res) => setTimeout(res, hold));
+      const name = `${String(i + 1).padStart(2, "0")}-${x.state}.png`;
+      await shooter.shoot(import_node_path.join(folder, name), cropOk, x.text, "Taill");
+      stickerJob.files.push({ name, emoji: x.emoji, text: x.text });
+      stickerJob.done = i + 1;
+      try { import_node_fs.writeFileSync(POSE_FLAG, String(Date.now())); } catch {}
+    }
+    // for the sticker bot: which emoji goes with which file
+    import_node_fs.writeFileSync(import_node_path.join(folder, "emoji.txt"), stickerJob.files.map((f) => `${f.name}\t${f.emoji}\t${f.text}`).join("\r\n"), "utf8");
+    stickerJob.state = "done";
+  } catch (e) {
+    Object.assign(stickerJob, { state: "error", error: String(e?.message || e) });
+  } finally {
+    shooter.close();
+    try { import_node_fs.unlinkSync(POSE_FLAG); } catch {}
+    await ctx.fireTrigger("anim_play", { state: "idle" }).catch(() => {});
+  }
+}
 
 function getState(ctx) {
   const db = loadDb();
@@ -3253,6 +3367,24 @@ export const app = plugin({
       // showing a studio animation takes a restart with it in place of her greeting.
       preview: async (p) => startJob(() => showInsteadOfGreeting(String(p.id))),
       job: async () => job,
+      stickerStates: async () => stickerStates(),
+      makeStickers: async (p, ctx) => {
+        if (stickerJob.state === "running") return { busy: true };
+        void makeStickers(ctx, p?.items, String(p?.crop || "waist"), Number(p?.hold) || 900).catch((e) => Object.assign(stickerJob, { state: "error", error: String(e?.message || e) }));
+        return { started: true };
+      },
+      stickerJob: async () => stickerJob,
+      stickerImage: async (p) => {
+        const name = import_node_path.basename(String(p?.name || ""));
+        if (!/^\d{2}-[\w.-]+\.png$/.test(name) || !stickerJob.folder) return "";
+        return import_node_fs.readFileSync(import_node_path.join(stickerJob.folder, name)).toString("base64");
+      },
+      openStickers: async () => {
+        const dir = stickerJob.folder || STICKERS;
+        import_node_fs.mkdirSync(dir, { recursive: true });
+        import_node_child_process.spawn("explorer.exe", [dir], { detached: true, stdio: "ignore" }).unref();
+        return true;
+      },
       openFolder: async () => {
         import_node_fs.mkdirSync(STUDIO, { recursive: true });
         import_node_child_process.spawn("explorer.exe", [STUDIO], { detached: true, stdio: "ignore" }).unref();

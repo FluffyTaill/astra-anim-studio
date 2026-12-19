@@ -255,6 +255,7 @@ function render() {
   ${workCard()}
   ${moodCard()}
   ${outfitCard()}
+  ${stickerCard()}
   <div class="card">
     <h2>${T("settings")}</h2>
     <div class="opts" style="margin-bottom:10px">
