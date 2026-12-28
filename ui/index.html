@@ -40,7 +40,7 @@ h1 span{background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-b
 .btn.apply{background:var(--ok);border-color:transparent;color:#fff}
 .btn.apply.dirty{animation:pulse 1.4s infinite}
 .btn.danger{color:var(--bad)}
-.btn:disabled{opacity:.5;cursor:wait}
+.btn:disabled{opacity:.5;cursor:not-allowed}.btn[aria-busy=true]{cursor:wait}
 @keyframes pulse{50%{box-shadow:0 0 0 6px var(--ok-bg)}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 18px;margin-bottom:14px}
 .card h2{font-size:15px;margin:0 0 10px;font-weight:700}

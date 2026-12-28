@@ -201,7 +201,7 @@ export function hipsAt(anim: Anim, t: number, height: number): [number, number, 
 
 // ── writing ─────────────────────────────────────────────────────────────────
 // a plain humanoid skeleton (her proportions do not matter: Astra moves her own bones by these rotations)
-const SKELETON: [string, string | null, number[]][] = [
+export const SKELETON: [string, string | null, number[]][] = [
   ["hips", null, [0, 0.9, 0]], ["spine", "hips", [0, 0.07, 0]], ["chest", "spine", [0, 0.1, 0]], ["upperChest", "chest", [0, 0.1, 0]],
   ["neck", "upperChest", [0, 0.12, 0]], ["head", "neck", [0, 0.08, 0]],
   ...(["left", "right"] as const).flatMap((s) => {

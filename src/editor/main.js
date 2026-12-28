@@ -10,6 +10,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from "@pixiv/three-vrm-animation";
+import { openPoseCreator } from "./pose-editor.js";
 
 const EXPRESSIONS = ["happy", "angry", "sad", "relaxed", "surprised"];
 const BONES = [
@@ -88,6 +89,11 @@ const CSS = `
 @media(max-width:640px){.ed-top{flex-wrap:wrap;gap:5px;padding:7px 10px}.ed-top h3{flex-basis:100%}.ed-top .btn{padding:6px 8px}.ed-main{flex-direction:column}.ed-view{min-height:160px;flex:1}.ed-side{width:100%;max-width:100%;max-height:45%;flex:1;border-left:0;border-top:1px solid var(--line)}.ed-bar{gap:5px;padding:8px;flex-wrap:wrap}.ed-time{min-width:auto}.ed-model-tools .btn{font-size:11px;padding:5px 7px}}
 `;
 
+function installEditorCss() {
+  if(!document.getElementById("ed-css")){
+    const style=document.createElement("style");style.id="ed-css";style.textContent=CSS;document.head.appendChild(style);
+  }
+}
 let cachedModel = null; // { key, buffer } — bytes only; each WebGL context owns its parsed scene
 
 export async function open(anim, ctx) {
@@ -95,12 +101,7 @@ export async function open(anim, ctx) {
   const previewOnly = !!ctx.previewOnly;
   const T = (k) => L[lang][k];
   if (anim.kind === "glb") return ctx.toast(T("glb"));
-  if (!document.getElementById("ed-css")) {
-    const st = document.createElement("style");
-    st.id = "ed-css";
-    st.textContent = CSS;
-    document.head.appendChild(st);
-  }
+  installEditorCss();
   const esc = ctx.esc;
   const bg = document.createElement("div");
   bg.className = "ed-bg";
@@ -559,4 +560,5 @@ export async function open(anim, ctx) {
   await chooseModel();
 }
 
-window.AnimEditor = { open };
+export async function create(ctx){installEditorCss();return openPoseCreator(ctx);}
+window.AnimEditor = { open, create };

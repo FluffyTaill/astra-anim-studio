@@ -23,6 +23,8 @@ import { plugin, s, tool } from "astra-plugin-sdk";
 import { FX_SPRITES } from "./fx_sprites";
 import STICKER_PS from "./sticker.ps1";
 import { unitypackageAnims, parseAnim, animToVrma, movedBones } from "./unityanim";
+import { createPoseLibrary } from "./pose-library";
+import { poseToVrma, validatePoseCreate, POSE_BONES, POSE_FACES, POSE_LIMITS } from "./posecreate";
 import * as import_node_os from "node:os";
 import { createHash } from "node:crypto";
 import { STARTER_CATALOG, STARTER_ASSETS, STARTER_LICENSE } from "./starter";
@@ -43,6 +45,7 @@ var STUDIO = import_node_path.join(PACK_ROOT, "animpacks", "anim-studio");
 var CLIPS = import_node_path.join(STUDIO, "clips");
 var ORIG = import_node_path.join(CLIPS, "orig");
 var DB_PATH = import_node_path.join(STUDIO, "studio.json");
+const poseLibrary = createPoseLibrary(STUDIO);
 var PACK_ID = "anim-studio";
 var BANDS = ["slow", "mid", "fast"];
 var EXTS = [".vrma", ".fbx", ".glb", ".anim", ".unitypackage"];
@@ -3403,6 +3406,39 @@ function editorModel() {
   return { file, name: c.name, key };
 }
 
+// Creating a new standalone animation doesn't need a model. Return the same
+// optional local preview descriptor as editorOpen, with a clear missing-model
+// message. The draft never contains any model path, mesh or raw bind transform.
+function editorCreateInfo() {
+  let model = null, modelError = "";
+  try { const m=editorModel();model={...putBlob(m.file),name:m.name,key:m.key}; }
+  catch(e) {modelError=e.message||String(e);}
+  return {model,modelError,bones:POSE_BONES,faces:POSE_FACES,limits:POSE_LIMITS};
+}
+function editorCreate(p) {
+  const validated=validatePoseCreate(p),buf=poseToVrma(p,{glbAdder,writeGlb});
+  const db=loadDb();
+  // Use an unpredictable safe basename, independent of the display title, and
+  // check both the registry and possible orphan files before calling importFile.
+  let id="",file="";
+  for(let i=0;i<8;i++){
+    id="pose_"+globalThis.crypto.randomUUID().replace(/-/g,"").slice(0,24);file=id+".vrma";
+    const collision=db.anims.some(a=>a.id===id||a.file===file||a.clipFile===file)||[ORIG,CLIPS].some(dir=>import_node_fs.existsSync(import_node_path.join(dir,file)));
+    if(!collision)break;
+    id="";
+  }
+  if(!id)throw new Error("Could not allocate a new animation file");
+  const dir=import_node_fs.mkdtempSync(import_node_path.join(import_node_os.tmpdir(),"anim-studio-pose-"));
+  try {
+    const source=import_node_path.join(dir,file);
+    import_node_fs.writeFileSync(source,buf,{flag:"wx"});
+    // A user-authored pelvic translation is intentional root motion. Keep it:
+    // importing as in-place would silently clamp X/Z to the first sample.
+    const result=importFile({path:source,title:validated.title,inplace:!validated.usesHipsTranslation});
+    return {added:result.added};
+  } finally {import_node_fs.rmSync(dir,{recursive:true,force:true});}
+}
+
 // what the editor may change, from what the page sent
 function cleanEdit(e = {}) {
   const num = (x, lo, hi) => Math.max(lo, Math.min(hi, Number(x) || 0));
@@ -3735,6 +3771,18 @@ export const app = plugin({
       createCommands: async (_p, ctx) => createCommands(ctx),
       makeOwnPack: async () => makeOwnPack(),
       // editor: the clip as it is now, and before any edit (to compare), plus her model
+      editorCreateInfo: async () => editorCreateInfo(),
+      editorCreate: async (p) => editorCreate(p),
+      poseProjectList: async (p) => poseLibrary.project.list(p),
+      poseProjectGet: async (p) => poseLibrary.project.get(p),
+      poseProjectSave: async (p) => poseLibrary.project.save(p),
+      poseProjectRename: async (p) => poseLibrary.project.rename(p),
+      poseProjectDelete: async (p) => poseLibrary.project.delete(p),
+      posePresetList: async (p) => poseLibrary.preset.list(p),
+      posePresetGet: async (p) => poseLibrary.preset.get(p),
+      posePresetSave: async (p) => poseLibrary.preset.save(p),
+      posePresetRename: async (p) => poseLibrary.preset.rename(p),
+      posePresetDelete: async (p) => poseLibrary.preset.delete(p),
       editorOpen: async (p) => {
         const sample = typeof p.id === "string" && p.id.startsWith("sample:") ? STARTER_CATALOG.find(e=>e.id===p.id.slice(7)) : null;
         const a=sample?{id:p.id,title:sample.en,kind:"vrma",duration:sample.duration,speed:1,inplace:true}:loadDb().anims.find(x=>x.id===p.id);
@@ -3825,5 +3873,5 @@ export const app = plugin({
   healthCheck: () => ({ healthy: true, status: "ok" })
 });
 // for test/*.test.mjs
-export const internals = { workDiagnostic,workBody,workSourceClip,freshWork,reduceWorkChunk,consumeWorkLog,ownedWorkState,allowedWorkStart,cueWorkTest,workTick,WORK_STATUS_FILE, motionSourceUrl, MOTION_SOURCES, prepareFxHub,fxCanUse,sleepDiagnostic,cueSleep,readWithArray, replacePackAtomic, fxDiagnostic, catalogMeta,catalogView,catalogMigrate,catalogState,importStarter,guessCategory,STARTER_CATALOG,STARTER_ASSETS,editorModel, characterValue, readBlob, putBlob, repairRetired, inspectFile, unityAnims, buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf, mouseChoice, addonFor, copyAnimsFrom, syncCharAddons, loadDb, saveDb, writePack, importFile };
+export const internals = { editorCreate, editorCreateInfo, validatePoseCreate, poseToVrma:(p)=>poseToVrma(p,{glbAdder,writeGlb}), POSE_BONES, POSE_FACES, workDiagnostic,workBody,workSourceClip,freshWork,reduceWorkChunk,consumeWorkLog,ownedWorkState,allowedWorkStart,cueWorkTest,workTick,WORK_STATUS_FILE, motionSourceUrl, MOTION_SOURCES, prepareFxHub,fxCanUse,sleepDiagnostic,cueSleep,readWithArray, replacePackAtomic, fxDiagnostic, catalogMeta,catalogView,catalogMigrate,catalogState,importStarter,guessCategory,STARTER_CATALOG,STARTER_ASSETS,editorModel, characterValue, readBlob, putBlob, repairRetired, inspectFile, unityAnims, buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf, mouseChoice, addonFor, copyAnimsFrom, syncCharAddons, loadDb, saveDb, writePack, importFile };
 if (require.main === module) app.run();
