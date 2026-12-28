@@ -1,0 +1,67 @@
+Optional local photo/video pose capture — upstream sources and terms
+===============================================================
+
+Runtime and Full pose model are NOT included in the Anim Studio distributable.
+On your explicit setup action, the plugin retrieves only the pinned public
+upstream files below into a private local cache. No picture, video, audio,
+landmarks, or model identifying data are uploaded as part of setup or inference.
+The installed adapter reads the verified assets through the plugin bridge and
+uses local Blob URLs, independently rechecks exact hashes even in an insecure
+opaque iframe, then runs CPU inference in the browser.
+
+MediaPipe Tasks Vision 0.10.35 (The MediaPipe Authors / Google)
+Official package: https://www.npmjs.com/package/@mediapipe/tasks-vision/v/0.10.35
+Source project: https://github.com/google-ai-edge/mediapipe
+Package metadata license: Apache-2.0
+Apache text: LICENSE-MEDIAPIPE.txt from upstream project.
+Official npm tarball:
+https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-0.10.35.tgz
+Size 10,231,005 bytes; SHA256 84597a25e13d123b5f4cbe768bb72e97a2c28c7a465f0ace287d8cbe5246bff0.
+Registry integrity SHA512 HOvadwVRE6JC+45nyYhmnywnr5h/J8KZvOeUNVOG9q/0875pZgItznFB9bRTvLc264YSJqiZ1NsIpCStJw/egg==.
+Three pinned entries used unchanged:
+package/vision_bundle.mjs (136,993 B)
+  SHA256 55d7ab624fbb70dcc5adc4ae6d7ea9cfcb569139d3dbfbf2b1deafcb966bc0fe
+package/wasm/vision_wasm_nosimd_internal.js (321,847 B)
+  SHA256 438d1fe8ff7f4d946025bc211c291543c037d8a3785ed4eee60f1f521b236296
+package/wasm/vision_wasm_nosimd_internal.wasm (10,481,398 B)
+  SHA256 8a3092d34c79d3f57e6ba8592105e8a90f6b07c27891ffecd14cca428bfd3e31
+
+MediaPipe Pose Landmarker Full FP16, immutable version 1 (2023-04-28)
+Official model:
+https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task
+Size 9,398,198 bytes; SHA256 5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1.
+Archive contains pose_detector.tflite (2,959,046 B) and
+pose_landmarks_detector.tflite (6,438,874 B).
+Governing license confirmed Apache-2.0 for this exact versioned URL by MediaPipe
+collaborator schmidt-sebastian, 2026-06-10:
+https://github.com/google-ai-edge/mediapipe/issues/6306#issuecomment-4673728357
+(If anchor changes see issue #6306 and maintainer response 2026-06-10.)
+Model guide: https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker
+BlazePose GHUM model card and citations:
+https://huggingface.co/litert-community/MediaPipe-PoseLandmarker-Full
+Official guide links this model card as of 2026-12-28. The mirror's listed
+bundle hash differs from pinned version 1; acquisition therefore uses solely
+the exact versioned storage URL above, never a 'latest' alias.
+
+Redistribution caveat: MediaPipe maintainers confirm the Web SDK's Apache 2.0
+license and the exact Full model license in #6306. However the inspected
+0.10.35 npm tarball includes no standalone LICENSE or NOTICE; precise component
+attributions and source-access material for its compiled WASM remain
+unresolved (see the later #6306 discussion and #6431 for older binaries:
+https://github.com/google-ai-edge/mediapipe/issues/6431). We do not represent
+the supplied upstream Apache license as a complete third-party binary NOTICE.
+Instead of copying those binaries into our installer, the user explicitly
+acquires them from the original supplier and they are used locally.
+
+Privacy: MediaPipe's maintainer stated that Web SDK as of June 2026 did not
+include telemetry and that blocking outgoing telemetry would not prevent use.
+This adapter pins that release and never uses an external model or asset URL
+during capture. In an opaque sandboxed Chromium iframe with remote requests
+denied, genuine CPU inference on a local photo and 16 sampled frames of public-domain
+moving-subject footage succeeded. A same-size tampered runtime was rejected.
+Actual Astra Windows WebView CSP, GPU/WebGL availability, performance and
+codec availability depend on that environment and are not certified by this test.
+
+Limitations: 33 estimated body landmarks, single best detected subject only.
+This is approximate local skeletal pose estimation, not exact 3D scan / finger,
+facial animation or cloth simulation; missing or occluded joints are uncertain.

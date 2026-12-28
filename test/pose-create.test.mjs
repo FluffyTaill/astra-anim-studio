@@ -40,7 +40,7 @@ test('reject malformed inputs and bounds before touching storage',()=>{
   {...draft,keys:[{time:0,bones:{head:[0,0,0,0]}},{time:1,bones:{}}]},
   {...draft,keys:[{time:0,bones:{head:[NaN,0,0,1]}},{time:1,bones:{}}]},
   {...draft,keys:[{time:0,bones:{head:['0',0,0,1]}},{time:1,bones:{}}]},
-  {...draft,keys:[{time:0,bones:{}},{time:1,bones:{},face:{unknown:1}}]},
+  {...draft,keys:[{time:0,bones:{}},{time:1,bones:{},face:{lookUp:1}}]},
   {...draft,keys:[{time:0,bones:{}},{time:1,bones:{},face:{happy:3}}]},
   {...draft,keys:[{time:0,bones:{}},{time:1,bones:{}}]},
   {...draft,keys:Array.from({length:121},(_,i)=>({time:i/120,bones:{head:identity}}))}

@@ -24,7 +24,10 @@ import { FX_SPRITES } from "./fx_sprites";
 import STICKER_PS from "./sticker.ps1";
 import { unitypackageAnims, parseAnim, animToVrma, movedBones } from "./unityanim";
 import { createPoseLibrary } from "./pose-library";
+import { createPoseExpressionProfiles } from "./pose-expression-profile";
 import { poseToVrma, validatePoseCreate, POSE_BONES, POSE_FACES, POSE_LIMITS } from "./posecreate";
+import { importPoseVrma } from "./pose-import";
+import { createCaptureAssets,CAPTURE_SDK,CAPTURE_MODEL } from "./capture-assets";
 import * as import_node_os from "node:os";
 import { createHash } from "node:crypto";
 import { STARTER_CATALOG, STARTER_ASSETS, STARTER_LICENSE } from "./starter";
@@ -46,6 +49,9 @@ var CLIPS = import_node_path.join(STUDIO, "clips");
 var ORIG = import_node_path.join(CLIPS, "orig");
 var DB_PATH = import_node_path.join(STUDIO, "studio.json");
 const poseLibrary = createPoseLibrary(STUDIO);
+const poseExpressionProfiles = createPoseExpressionProfiles(STUDIO,editorModel);
+const captureAssets=createCaptureAssets(import_node_path.join(process.env.APPDATA||"", "astra","anim-studio-capture","0.10.35"));
+const captureBlobTokens=new Set();
 var PACK_ID = "anim-studio";
 var BANDS = ["slow", "mid", "fast"];
 var EXTS = [".vrma", ".fbx", ".glb", ".anim", ".unitypackage"];
@@ -55,6 +61,34 @@ var PERIOD_HOURS = { morning: [5, 12], day: [12, 18], evening: [18, 24], night: 
 
 // ── small helpers ───────────────────────────────────────────────────────────
 
+// SDK 0.7.3 treats any returned object with a top-level "error" property
+// as its transport UiCallResult, discarding the normal payload. Keep setup
+// status nested in a versioned envelope; never expose "error" at top level.
+const CAPTURE_SETUP_PROTOCOL="anim-capture-setup/2";
+const CAPTURE_SETUP_BUILD="1.6.4";
+const CAPTURE_SETUP_TOTAL=CAPTURE_SDK.size+CAPTURE_MODEL.size;
+function captureSetupMessage(error){
+  let text=String(error?.message||error||"").replace(/[\u0000-\u001f\u007f]/g," ");
+  if(process.env.APPDATA)text=text.split(process.env.APPDATA).join("<local app data>");
+  return text.slice(0,240);
+}
+async function captureSetupV2(operation,action){
+  let raw,code="";
+  try{raw=await action();}
+  catch(e){raw={state:"error",done:0,total:CAPTURE_SETUP_TOTAL,phase:operation,error:captureSetupMessage(e)||"Setup operation failed."};code="SETUP_"+operation.toUpperCase()+"_FAILED";}
+  const states=["idle","downloading","ready","error","cancelled"];
+  if(!raw||!states.includes(raw.state)){raw={state:"error",done:0,total:CAPTURE_SETUP_TOTAL,phase:operation,error:"Backend returned invalid setup state."};code="SETUP_INVALID_STATE";}
+  const setup={state:raw.state,done:Number.isFinite(raw.done)?Math.max(0,Math.min(CAPTURE_SETUP_TOTAL,raw.done)):0,total:CAPTURE_SETUP_TOTAL,phase:String(raw.phase||"").slice(0,50),error:captureSetupMessage(raw.error),...(typeof raw.token==="string"&&/^[a-f0-9-]{36}$/.test(raw.token)?{token:raw.token}:{}),...(code?{code}:{})};
+  return {protocol:CAPTURE_SETUP_PROTOCOL,backend:CAPTURE_SETUP_BUILD,setup};
+}
+async function captureSetupLegacy(action){ return {resultJson:JSON.stringify(await action()),error:""}; }
+async function captureSetupPickNative(){
+        if(process.platform!=="win32")throw Error("Native setup picker is available on Windows; use browser file selection instead.");
+        const output=await powershell("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $o=New-Object System.Windows.Forms.Form -Property @{TopMost=$true;ShowInTaskbar=$false;WindowState='Minimized'}; $d=New-Object System.Windows.Forms.OpenFileDialog; $d.Title='Select both official MediaPipe files'; $d.Multiselect=$true; $d.CheckFileExists=$true; $d.Filter='Official setup files (*.tgz;*.task)|*.tgz;*.task'; try{if($d.ShowDialog($o) -eq 'OK'){$j=ConvertTo-Json -InputObject @($d.FileNames) -Compress; [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($j))}}finally{$d.Dispose();$o.Dispose()}",600000);
+        if(!output)return captureAssets.offlinePick([]);
+        let selected;try{selected=JSON.parse(Buffer.from(output,"base64").toString("utf8"));}catch{throw Error("Invalid native file picker response");}
+        return captureAssets.offlinePick(selected);
+}
 function powershell(script, timeoutMs = 120000) {
   return new Promise((resolve, reject) => {
     const encoded = Buffer.from(script, "utf16le").toString("base64");
@@ -587,17 +621,23 @@ function gltfInPlace(b, only) {
   const json = JSON.parse(b.subarray(20, 20 + jsonLen).toString("utf8"));
   const binStart = 20 + jsonLen + 8;
   const hips = new Set();
-  const hb = json.extensions?.VRMC_vrm_animation?.humanoid?.humanBones?.hips?.node;
-  if (Number.isInteger(hb)) hips.add(hb);
+  const vrma = json.extensions?.VRMC_vrm_animation;
+  const hb = vrma?.humanoid?.humanBones?.hips?.node;
+  // VRMA expressions encode weight as X translation, even if a custom
+  // expression is named "root", "Face_root", or "hips". Never freeze them.
+  const expressionNodes = new Set<number>();
+  for (const map of [vrma?.expressions?.preset, vrma?.expressions?.custom])
+    for (const value of Object.values(map || {}) as any[]) if (Number.isInteger(value?.node)) expressionNodes.add(value.node);
+  if (Number.isInteger(hb) && !expressionNodes.has(hb)) hips.add(hb);
   (json.nodes || []).forEach((n, i) => {
-    if (/(^|[:_\s])(hips|pelvis|root)$/i.test(n.name || "")) hips.add(i); // root motion lives on one of these
+    if (!expressionNodes.has(i) && /(^|[:_\s])(hips|pelvis|root)$/i.test(n.name || "")) hips.add(i); // root motion lives on one of these
   });
   const out = Buffer.from(b);
   let fixed = 0;
   for (const anim of json.animations || []) {
     if (only && anim.name !== only) continue;
     for (const ch of anim.channels || []) {
-      if (!hips.has(ch.target?.node) || ch.target?.path !== "translation") continue;
+      if (expressionNodes.has(ch.target?.node) || !hips.has(ch.target?.node) || ch.target?.path !== "translation") continue;
       const acc = json.accessors?.[anim.samplers?.[ch.sampler]?.output];
       if (!acc || acc.sparse || acc.componentType !== 5126 || acc.type !== "VEC3" || acc.bufferView === undefined) continue;
       const bv = json.bufferViews[acc.bufferView];
@@ -3439,6 +3479,49 @@ function editorCreate(p) {
   } finally {import_node_fs.rmSync(dir,{recursive:true,force:true});}
 }
 
+// Only read a registered library item, never a caller-provided path. Prefer
+// the exact materialized clip used by Astra (which already contains applied
+// mirror/trim/offset/fingers/in-place settings). FBX is available here only
+// when the existing editor has already produced a real VRMA clip.
+function poseImportFile(a) {
+  if(!a || !["vrma","fbx"].includes(a.kind))return null;
+  const valid=(dir,name)=>{
+    if(typeof name!=="string"||!name||name.includes("/")||name.includes("\\")||name.includes("..")||!name.toLowerCase().endsWith(".vrma"))return null;
+    const file=import_node_path.join(dir,name);
+    try {
+      const st=import_node_fs.lstatSync(file);
+      if(!st.isFile()||st.isSymbolicLink()||st.size<28||st.size>64*1024*1024)return null;
+      const real=import_node_fs.realpathSync(file),base=import_node_fs.realpathSync(dir);
+      return import_node_path.dirname(real)===base?file:null;
+    } catch {return null;}
+  };
+  const effective=valid(CLIPS,a.clipFile||clipFileOf(a));
+  if(effective)return effective;
+  if(a.kind==="vrma"&&!a.inplace&&!touchedUp(a))return valid(ORIG,a.file);
+  return null;
+}
+function poseImportList() {
+  const items=loadDb().anims.filter(a=>!!poseImportFile(a)).map(a=>({
+    id:a.id,title:a.title,duration:Number(a.duration)||0,kind:a.kind,
+    speed:Number(a.speed)||1,inplace:!!a.inplace,edited:!!touchedUp(a)
+  }));
+  return {items};
+}
+function poseImport(p) {
+  if(!p||typeof p.id!=="string"||!p.id||p.id.length>200||Object.keys(p).some(k=>!["id","maxKeys","start","end"].includes(k)))throw Error("Invalid pose import selection");
+  const a=loadDb().anims.find(a=>a.id===p.id),file=poseImportFile(a);
+  if(!file)throw Error("Registered VRMA clip is unavailable. Convert the animation to VRMA or restore the original library clip first.");
+  // Recheck the opened file and cap the exact bytes read. No library mutation.
+  const fd=import_node_fs.openSync(file,import_node_fs.constants.O_RDONLY|(import_node_fs.constants.O_NOFOLLOW||0));
+  try {
+    const st=import_node_fs.fstatSync(fd);
+    if(!st.isFile()||st.size<28||st.size>64*1024*1024)throw Error("Invalid registered VRMA file");
+    const buf=Buffer.alloc(st.size);let got=0;
+    while(got<buf.length){const n=import_node_fs.readSync(fd,buf,got,buf.length-got,got);if(!n)throw Error("Registered VRMA changed during import; try again");got+=n;}
+    return importPoseVrma(buf,{title:a.title,maxKeys:p.maxKeys,start:p.start,end:p.end,speed:a.speed,sourceKind:a.kind});
+  }finally{import_node_fs.closeSync(fd);}
+}
+
 // what the editor may change, from what the page sent
 function cleanEdit(e = {}) {
   const num = (x, lo, hi) => Math.max(lo, Math.min(hi, Number(x) || 0));
@@ -3773,6 +3856,35 @@ export const app = plugin({
       // editor: the clip as it is now, and before any edit (to compare), plus her model
       editorCreateInfo: async () => editorCreateInfo(),
       editorCreate: async (p) => editorCreate(p),
+      // Explicit setup downloads only two fixed official URLs. Media is
+      // decoded and analysed inside the webview, never passed to this bridge.
+      captureSetupV2Probe: async () => captureSetupV2("probe",()=>captureAssets.status()),
+      captureSetupV2Status: async () => captureSetupV2("status",()=>captureAssets.status()),
+      captureSetupV2Start: async () => captureSetupV2("start",()=>captureAssets.startWait()),
+      captureSetupV2Pick: async () => captureSetupV2("pick",()=>captureSetupPickNative()),
+      captureSetupV2Cancel: async () => captureSetupV2("cancel",()=>captureAssets.cancel()),
+      captureSetupV2Begin: async (p) => captureSetupV2("begin",()=>captureAssets.offlineBegin(p)),
+      captureSetupV2Chunk: async (p) => captureSetupV2("chunk",()=>captureAssets.offlineChunk(p)),
+      captureSetupV2Finish: async (p) => captureSetupV2("finish",()=>captureAssets.offlineFinish(p)),
+      captureSetupStatus: async () => captureSetupLegacy(()=>captureAssets.status()),
+      captureSetupStart: async () => captureSetupLegacy(()=>captureAssets.startWait()),
+      captureSetupOfflinePick: async () => captureSetupLegacy(()=>captureSetupPickNative()),
+      captureSetupOpenSource: async (p) => {
+        if(!p||Object.keys(p).some(k=>k!=="id")||!["sdk","model"].includes(p.id))throw Error("Unknown official setup source");
+        const url=p.id==="sdk"?CAPTURE_SDK.url:CAPTURE_MODEL.url;
+        if(process.platform!=="win32")return {ok:false,url};
+        return new Promise(resolve=>{const child=import_node_child_process.spawn("explorer.exe",[url],{detached:true,stdio:"ignore",shell:false});child.once("error",()=>resolve({ok:false,url}));child.once("spawn",()=>{child.unref();resolve({ok:true,url});});});
+      },
+      captureSetupOfflineBegin: async (p) => captureSetupLegacy(()=>captureAssets.offlineBegin(p)),
+      captureSetupOfflineChunk: async (p) => captureSetupLegacy(()=>captureAssets.offlineChunk(p)),
+      captureSetupOfflineFinish: async (p) => captureSetupLegacy(()=>captureAssets.offlineFinish(p)),
+      captureSetupCancel: async () => captureSetupLegacy(()=>captureAssets.cancel()),
+      captureAssetInfo: async (p) => {const blob=putBlob(captureAssets.asset(p?.id));captureBlobTokens.add(blob.token);if(captureBlobTokens.size>12)captureBlobTokens.delete(captureBlobTokens.values().next().value);return blob;},
+      captureAssetRelease: async (p) => {const token=String(p?.token||"");if(captureBlobTokens.delete(token))blobs.delete(token);return {ok:true};},
+      poseImportList: async () => poseImportList(),
+      poseImport: async (p) => poseImport(p),
+      poseExpressionProfileGet: async (p) => poseExpressionProfiles.get(p),
+      poseExpressionProfileSave: async (p) => poseExpressionProfiles.save(p),
       poseProjectList: async (p) => poseLibrary.project.list(p),
       poseProjectGet: async (p) => poseLibrary.project.get(p),
       poseProjectSave: async (p) => poseLibrary.project.save(p),

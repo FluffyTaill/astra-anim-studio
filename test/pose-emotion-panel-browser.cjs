@@ -1,0 +1,50 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const {chromium}=require('playwright');
+const mod=fs.readFileSync(path.resolve(__dirname,'../src/editor/pose-emotion-panel.mjs'),'utf8'),names=fs.readFileSync(path.resolve(__dirname,'../src/expression-names.mjs'),'utf8');
+const html=`<!DOCTYPE html><html><head><style>body{margin:0;background:#191c25;--text:#e9e9ee;--muted:#a9acb8;--card:#252835;--raised:#393d4a;--line:#4c5060;--line2:#4c5060;--accent:#956cf8;--accent-soft:#4a356e;--accent-text:#ddd0fc}button{background:#393d4a;color:white;border:1px solid #67697a;border-radius:4px}button.primary{background:#7444bc}#side{width:min(360px,100vw);padding:4px;box-sizing:border-box;height:100vh;overflow:auto}button,input,select{font:inherit}</style></head><body><aside id="side"></aside><script type=module>
+import {createPoseEmotionPanel} from './src/editor/pose-emotion-panel.mjs';
+window.trace={preview:[],commit:[],cancel:[],record:0,focus:0,profiles:[],overlay:[]};window.pose={bones:{head:[0,0,0,1]},face:{happy:0,'Wink Soft':0,'照れ':0}};window.saved={aliases:{},presets:[]};const supported=[{name:'happy'},{name:'Wink Soft',isBinary:true,overrideMouth:'block'},{name:'照れ'},{name:'lookUp'},{name:'bad/name'}];
+const patchFace=patch=>{pose={...pose,face:{...pose.face,...patch}};panel.update({pose});};
+window.panel=createPoseEmotionPanel({lang:'en',modelName:'Fixture',supported,pose,modelKey:'fixtureA',profile:saved,rawMorphCount:8,excludedCount:2,at:1,duration:5,onPreview:(patch,meta)=>{trace.preview.push({patch,meta});patchFace(patch)},onCommit:(patch,meta)=>{trace.commit.push({patch,meta});patchFace(patch)},onCancel:(patch,meta)=>{trace.cancel.push({patch,meta});patchFace(patch)},onRecord:()=>trace.record++,onFocus:()=>trace.focus++,onProfileSave:async(profile,args)=>{trace.profiles.push({profile,args});saved=profile;return {profile}},onOverlay:async args=>{trace.overlay.push(args);return true}});
+document.querySelector('#side').append(panel.element);
+</script></body></html>`;
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM||'/tmp/chromium',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+ try{
+  const page=await browser.newPage({viewport:{width:430,height:680}}),errors=[];page.on('pageerror',e=>errors.push(String(e)));
+  await page.route('http://emotion.test/**',r=>{const u=r.request().url();return r.fulfill({contentType:u.endsWith('.mjs')?'application/javascript; charset=utf-8':'text/html; charset=utf-8',body:u.endsWith('expression-names.mjs')?names:u.endsWith('pose-emotion-panel.mjs')?mod:html});});
+  await page.goto('http://emotion.test/');const panel=page.locator('[data-emotion-panel]'),happy=panel.locator('[data-emotion-weight=happy]'),wink=panel.locator('[data-emotion-weight="Wink Soft"]'),blush=panel.locator('[data-emotion-weight="照れ"]');
+  await happy.waitFor();assert.equal(await panel.locator('[data-emotion-weight]').count(),3);assert.equal(await panel.locator('[data-emotion-weight=lookUp]').count(),0);
+  assert.match(await panel.textContent(),/Raw morph-target slots: 8/);
+  const old=await happy.elementHandle();await happy.evaluate(n=>{n.value='40';n.dispatchEvent(new Event('input',{bubbles:true}));n.value='65';n.dispatchEvent(new Event('input',{bubbles:true}));});
+  assert.equal(await page.evaluate(()=>trace.commit.length),0);assert.equal(await page.evaluate(()=>trace.preview.length),2);
+  assert(await old.evaluate(n=>n.isConnected),'slider survives parent update');
+  await happy.dispatchEvent('change');assert.equal(await page.evaluate(()=>trace.commit.length),1);assert.equal(await page.evaluate(()=>pose.face.happy),.65);
+  const first=await page.evaluate(()=>trace.preview[0]);assert.equal(first.meta.phase,'start');assert.equal(first.meta.initial,0);
+  assert.equal(await page.evaluate(()=>trace.preview[1].meta.phase),'update');assert.equal(await page.evaluate(()=>trace.commit[0].meta.previewed),true);
+  await happy.evaluate(n=>{n.value='5';n.dispatchEvent(new Event('input',{bubbles:true}));});await happy.dispatchEvent('pointercancel');
+  assert.equal(await page.evaluate(()=>pose.face.happy),.65);assert.equal(await page.evaluate(()=>trace.cancel.length),1);assert.equal(await page.evaluate(()=>trace.commit.length),1);
+  await wink.fill('100');await blush.fill('35');assert.equal(await page.evaluate(()=>pose.face['Wink Soft']),1);assert.equal(await page.evaluate(()=>pose.face['照れ']),.35);
+  await panel.locator('[data-emotion-action=focus]').click();await panel.locator('[data-emotion-action=record]').click();assert.equal(await page.evaluate(()=>trace.focus),1);assert.equal(await page.evaluate(()=>trace.record),1);
+  await panel.locator('[data-emotion-action=filter][data-filter=custom]').click();assert(!(await happy.isVisible()));assert(await wink.isVisible());await panel.locator('[data-emotion-search]').fill('照');assert(!(await wink.isVisible()));assert(await blush.isVisible());await panel.locator('[data-emotion-search]').fill('');await panel.locator('[data-emotion-action=filter][data-filter=all]').click();
+  const mappings=panel.locator('[data-emotion-section=aliases]');await mappings.locator('summary').click();
+  await panel.locator('[data-emotion-alias-source]').selectOption('sad');await panel.locator('[data-emotion-alias-target]').selectOption('照れ');await panel.locator('[data-emotion-action=save-alias]').click();
+  await page.waitForFunction(()=>trace.profiles.length===1);assert.equal(await page.evaluate(()=>saved.aliases.sad),'照れ');await panel.locator('[data-emotion-action=apply-alias]').click();
+  assert.equal(await page.evaluate(()=>pose.face['照れ']),1);assert.equal(await page.evaluate(()=>Object.hasOwn(pose.face,'sad')),false,'alias writes exact custom only');
+  const presets=panel.locator('[data-emotion-section=presets]');await presets.locator('summary').click();
+  await panel.locator('[data-emotion-preset-name]').fill('Combo <safe>');await panel.locator('[data-emotion-action=save-preset]').click();await panel.locator('[data-emotion-preset]').waitFor();
+  assert.match(await panel.locator('[data-emotion-preset]').textContent(),/Combo <safe>/);
+  await panel.locator('[data-emotion-action=reset]').click();assert.deepEqual(await page.evaluate(()=>pose.face),{happy:0,'Wink Soft':0,'照れ':0});
+  await panel.locator('[data-emotion-action=apply-preset]').click();assert.deepEqual(await page.evaluate(()=>pose.face),{happy:.65,'Wink Soft':1,'照れ':1});
+  assert.deepEqual(await page.evaluate(()=>pose.bones),{head:[0,0,0,1]},'body unchanged');
+  const overlay=panel.locator('[data-emotion-section=overlay]');await overlay.locator('summary').click();
+  await panel.locator('[data-emotion-overlay-length]').fill('2');await panel.locator('[data-emotion-overlay-fade]').fill('.3');
+  await panel.locator('[data-emotion-action=overlay-preset]').click();await page.waitForFunction(()=>trace.overlay.length===1);
+  const args=await page.evaluate(()=>trace.overlay[0]);assert.equal(args.start,1);assert.equal(args.duration,2);assert.equal(args.fade,.3);assert.deepEqual(args.weights,{happy:.65,'Wink Soft':1,'照れ':1});
+  await page.evaluate(()=>panel.update({at:4.95,duration:5}));assert(await panel.locator('[data-emotion-action=overlay-current]').isDisabled(),'invalid near-end interval refused');
+  await page.evaluate(()=>panel.update({modelName:'Other',modelKey:'fixtureB',supported:['happy'],profile:{aliases:{},presets:[]},pose:{face:{happy:0}},rawMorphCount:0,excludedCount:0}));assert.equal(await panel.locator('[data-emotion-preset]').count(),0);assert.equal(await panel.locator('[data-emotion-weight]').count(),1);
+  assert(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+2),'narrow inspector no overflow');
+  await page.screenshot({path:process.env.EMOTION_SCREENSHOT||'/tmp/as-emotion-panel.png'});
+  assert.deepEqual(errors,[]);console.log('PASS actual Chromium emotion inspector: custom exact names, binary support, continuous preview + one commit, cancel rollback, filters, profile/alias persistence, independent combinations and facial overlay, model switch isolation, narrow layout, no page errors');
+ }finally{await browser.close();}
+})().catch(err=>{console.error(err);process.exitCode=1;});

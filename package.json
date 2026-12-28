@@ -1,6 +1,6 @@
 {
   "name": "anim-studio",
-  "version": "1.6.1",
+  "version": "1.6.4",
   "description": "Astra plugin: install your own avatar animations and choose when she plays them",
   "license": "MIT",
   "author": "Taill",
@@ -8,7 +8,7 @@
   "scripts": {
     "build": "bun install --frozen-lockfile && esbuild src/index.ts --bundle --platform=node --format=cjs --loader:.glb=binary --loader:.ps1=text --loader:.vrma=binary --loader:.txt=text --outfile=dist/index.js && bun run build:editor && node tools/copy-starter-notice.cjs",
     "build:editor": "esbuild src/editor/main.js --bundle --format=iife --minify --target=es2020 --legal-comments=eof --outfile=ui/editor.js",
-    "pretest": "esbuild src/index.ts --bundle --platform=node --format=cjs --external:astra-plugin-sdk --loader:.glb=binary --loader:.ps1=text --loader:.vrma=binary --loader:.txt=text --outfile=test/.build/plugin.cjs && esbuild src/unityanim.ts --bundle --platform=node --format=cjs --outfile=test/.build/unityanim.cjs --log-level=warning",
+    "pretest": "esbuild src/index.ts --bundle --platform=node --format=cjs --external:astra-plugin-sdk --loader:.glb=binary --loader:.ps1=text --loader:.vrma=binary --loader:.txt=text --outfile=test/.build/plugin.cjs && esbuild src/unityanim.ts --bundle --platform=node --format=cjs --outfile=test/.build/unityanim.cjs --log-level=warning && esbuild src/capture-assets.ts --bundle --platform=node --format=cjs --outfile=test/.build/capture-assets.cjs --log-level=warning",
     "test": "node --test test/*.test.mjs"
   },
   "engines": {

@@ -3,8 +3,9 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {POSE_BONES,POSE_FACES,POSE_LIMITS} from './posecreate';
-const bones=new Set(POSE_BONES),faces=new Set(POSE_FACES),limbs=new Set(['leftHand','rightHand','leftFoot','rightFoot']);
+import {POSE_BONES,POSE_LIMITS} from './posecreate';
+import {validExpressionName,MAX_EXPRESSIONS,expressionChannelCount} from './expression-names.mjs';
+const bones=new Set(POSE_BONES),limbs=new Set(['leftHand','rightHand','leftFoot','rightFoot']);
 const MAX_BYTES=16*1024*1024, LIMIT={project:32,preset:256};
 type Kind='project'|'preset';
 const idPattern=/^[a-f0-9]{32}$/;
@@ -12,6 +13,12 @@ const bad=(what:string):never=>{throw new Error('Invalid '+what)};
 function fields(x:any,allowed:string[],what:string):Record<string,any>{
   if(!x||typeof x!=='object'||Array.isArray(x)||![Object.prototype,null].includes(Object.getPrototypeOf(x)))return bad(what);
   for(const key of Object.keys(x))if(!allowed.includes(key))return bad(what+' field: '+key);
+  return x;
+}
+function expressionFields(x:any):Record<string,any>{
+  if(!x||typeof x!=='object'||Array.isArray(x)||![Object.prototype,null].includes(Object.getPrototypeOf(x)))return bad('face');
+  const keys=Object.keys(x);
+  if(expressionChannelCount(keys)>MAX_EXPRESSIONS||keys.some(k=>!validExpressionName(k)))return bad('face channel name or count');
   return x;
 }
 function num(x:any,min:number,max:number,what:string):number{
@@ -33,7 +40,7 @@ function quat(x:any,what:string):number[]{
 }
 function pose(x:any):any{
   const p=fields(x,['bones','face','hipsOffset'],'pose');
-  const b=fields(p.bones,POSE_BONES,'bones'),f=fields(p.face??{},POSE_FACES,'face');
+  const b=fields(p.bones,POSE_BONES,'bones'),f=expressionFields(p.face??{});
   const out:any={bones:Object.fromEntries(Object.entries(b).map(([name,q])=>[name,quat(q,name)])),face:Object.fromEntries(Object.entries(f).map(([name,v])=>[name,num(v,0,1,name)]))};
   if(Object.hasOwn(p,'hipsOffset')){
     const v=vec(p.hipsOffset,3,-1,1,'hips offset');
@@ -41,8 +48,45 @@ function pose(x:any):any{
   }
   return out;
 }
+// New editable projects store independent channels alongside legacy complete
+// keys. Persist only known humanoid channels; the complete keys remain a
+// compatibility/summary representation, never an executable model payload.
+const trackNames=new Set(['hips',...POSE_BONES.map(n=>'bone:'+n)]);
+const validTrackName=(n:string)=>trackNames.has(n)||(n.startsWith('face:')&&validExpressionName(n.slice(5)));
+function cleanTracks(raw:any,duration:number,keys:any[]):any{
+  if(!raw||typeof raw!=='object'||Array.isArray(raw)||![Object.prototype,null].includes(Object.getPrototypeOf(raw)))return bad('tracks');
+  const tracks=raw as Record<string,any>,names=Object.keys(tracks);
+  if(!names.length||names.some(n=>!validTrackName(n))||expressionChannelCount(names.filter(n=>n.startsWith('face:')).map(n=>n.slice(5)))>MAX_EXPRESSIONS)return bad('track channel name or count');
+  const times=new Map<number,number>(),out:any={};
+  for(const [name,series] of Object.entries(tracks)){
+    if(!Array.isArray(series)||series.length<2||series.length>POSE_LIMITS.maxKeys)return bad('track key count');
+    let prev=-1;
+    out[name]=Array.from(series,k=>{
+      const v=fields(k,['time','value','ease','easeRange'],'track key');
+      const time=num(v.time,0,duration,'track key time'),rounded=Math.fround(time);
+      if(rounded<=prev)return bad('strictly increasing track key time');prev=rounded;
+      if(times.has(rounded)&&times.get(rounded)!==time)return bad('track time precision collision');times.set(rounded,time);
+      const value=name==='hips'?vec(v.value,3,-1,1,'track hips offset'):name.startsWith('face:')?num(v.value,0,1,name):quat(v.value,name);
+      if(name==='hips')num(value[1],POSE_LIMITS.minHipsVertical,POSE_LIMITS.maxHipsVertical,'track hips offset Y');
+      const ease=v.ease===undefined?undefined:one(v.ease,['linear','smooth','hold'],'track ease');
+      let easeRange:number[]|undefined;
+      if(v.easeRange!==undefined){
+        if(!name.startsWith('face:')||ease!=='smooth')return bad('track ease range');
+        easeRange=vec(v.easeRange,2,0,1,'track ease range');
+        if(easeRange[1]<=easeRange[0])return bad('track ease range');
+      }
+      return {time,value,...(ease===undefined?{}:{ease}),...(easeRange?{easeRange}:{})};
+    });
+    if(out[name][0].time!==0||out[name].at(-1).time!==duration)return bad('track endpoints');
+  }
+  if(times.size>POSE_LIMITS.maxKeys)return bad('track timeline key count');
+  // Full keys and tracks use the same authored time union. Do not silently
+  // accept an ambiguous compatibility representation.
+  if(keys.length!==times.size||keys.some(k=>!times.has(Math.fround(k.time))))return bad('track timeline mismatch');
+  return out;
+}
 function cleanProject(x:any):any{
-  const p=fields(x,['title','duration','keys','at','selection','draft','draftDirty','bakeEnabled','pins','camera','workspace'],'project');
+  const p=fields(x,['title','duration','keys','at','selection','draft','draftDirty','bakeEnabled','pins','camera','workspace','tracks'],'project');
   const duration=num(p.duration,3,60,'duration'),at=num(p.at,0,duration,'playhead');
   if(!Array.isArray(p.keys)||p.keys.length<2||p.keys.length>POSE_LIMITS.maxKeys)return bad('key count');
   let prev=-1;
@@ -54,11 +98,14 @@ function cleanProject(x:any):any{
     return {time,...pose(rest),...(ease===undefined?{}:{ease:one(ease,['linear','smooth','hold'],'key ease')})};
   });
   const out:any={title:title(p.title),duration,keys,at};
+  if(p.tracks!==undefined)out.tracks=cleanTracks(p.tracks,duration,keys);
   if(p.selection!==undefined){
     if(!Array.isArray(p.selection)||p.selection.length>bones.size||new Set(p.selection).size!==p.selection.length||!p.selection.every(b=>bones.has(b)))return bad('selection');
     out.selection=Array.from(p.selection);
   }
   if(p.draft!==undefined)out.draft=pose(p.draft);
+  const expressionNames=new Set([...keys.flatMap(k=>Object.keys(k.face)),...Object.keys(out.draft?.face||{}),...Object.keys(out.tracks||{}).filter(n=>n.startsWith('face:')).map(n=>n.slice(5))]);
+  if(expressionChannelCount(expressionNames)>MAX_EXPRESSIONS)return bad('project expression channel count (13 preset lanes + up to 51 custom names)');
   for(const k of ['draftDirty','bakeEnabled'])if(p[k]!==undefined)out[k]=bool(p[k],k);
   if(out.draftDirty&&!out.draft)return bad('dirty draft without pose');
   if(p.pins!==undefined){

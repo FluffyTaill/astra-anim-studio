@@ -1,0 +1,28 @@
+mocap-cc0-landmarks.json
+Generated numeric MediaPipe Pose Landmarker Full CPU output from
+https://commons.wikimedia.org/wiki/File:Vivek_Natarajasana.jpg
+Author: LYUvivekkarangiya. Source: self-published CC0 1.0.
+Downloaded 960×1280 derivative SHA256:
+0b1dfd65ed3c09d3edcdd44717631357294c8c391920337541f72147b6878f27
+The 4 video frames in this file are from a local pan/zoom of that still;
+they verify video decoding/inference, not genuine motion.
+
+mocap-public-domain-movement-landmarks.json
+Generated numeric MediaPipe Pose Landmarker Full CPU output from
+https://commons.wikimedia.org/wiki/File:Conditioning_Drill_1-_Power_Jump.webm
+U.S. Army Combat Fitness Test public-domain government video.
+Local 39.5–42.7s excerpt, cropped 480×648, audio removed. 16 frames
+sampled every .2s. Contains actual changing human body pose.
+Only numerical inference outputs and these source references are included;
+no source images, source video, audio, or user content.
+
+mocap-orientation-landmarks.json
+Actual CPU Pose Landmarker Full re-inference of the CC0 yoga and U.S. Army
+public-domain photographs/video stills identified above, rotated by known
+pixel angles (15, 90, 180 degrees) and mirrored. No private source media.
+
+mocap-stylized-landmarks.json
+Numeric output of actual pinned CPU Pose Landmarker Full on one original
+procedurally drawn, fully clothed stylized figure (not a user image or external
+artwork), with six rotations plus mirror. This checks an illustrative case,
+not guaranteed performance on arbitrary artwork. No original user art supplied.

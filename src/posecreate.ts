@@ -2,6 +2,8 @@
 // The neutral hierarchy is the same world-aligned T-pose skeleton used by the
 // Unity importer. Never copy a user's VRM mesh, materials, or raw rest transforms.
 import { SKELETON } from './unityanim';
+import { STANDARD_FACE_NAMES, MAX_EXPRESSIONS, expressionChannelCount, isCustomFaceName, isStandardFaceName, validExpressionName } from './expression-names.mjs';
+export { MAX_EXPRESSIONS, MAX_CUSTOM_EXPRESSIONS, expressionChannelCount, isCustomFaceName, validExpressionName } from './expression-names.mjs';
 
 type Q = [number, number, number, number];
 type V3 = [number, number, number];
@@ -9,9 +11,9 @@ type V3 = [number, number, number];
 type Pose = {time:number, bones:Record<string,Q>, face:Record<string,number>, hipsOffset?:V3};
 const BONE_SET = new Set(SKELETON.map(([n])=>n));
 export const POSE_BONES = [...BONE_SET];
-export const POSE_FACES = ['happy','angry','sad','relaxed','surprised'];
-const FACE_SET = new Set(POSE_FACES);
-export const POSE_LIMITS={minDuration:3,maxDuration:60,minKeys:2,maxKeys:120,maxTitle:80,maxHipsHorizontal:1,minHipsVertical:-0.95,maxHipsVertical:1};
+// VRMA preset expressions: gaze is encoded by a separate LookAt track, not a facial preset.
+export const POSE_FACES = [...STANDARD_FACE_NAMES];
+export const POSE_LIMITS={minDuration:3,maxDuration:60,minKeys:2,maxKeys:120,maxExpressions:MAX_EXPRESSIONS,maxTitle:80,maxHipsHorizontal:1,minHipsVertical:-0.95,maxHipsVertical:1};
 const identity:Q=[0,0,0,1];
 const own = (x:object,k:string) => Object.hasOwn(x,k);
 function record(x:any,what:string):Record<string,any>{
@@ -59,16 +61,17 @@ export function validatePoseCreate(input:unknown):{title:string,duration:number,
       cleanBones[name]=quaternion(q,name);bones.add(name);
     }
     for(const [name,v] of Object.entries(f)){
-      if(!FACE_SET.has(name))throw new Error(`Unsupported facial expression: ${name}`);
+      if(!validExpressionName(name))throw new Error(`Unsupported facial expression: ${name}`);
       if(typeof v!=='number'||!Number.isFinite(v)||v<0||v>1)throw new Error(`Invalid facial weight for ${name}`);
       cleanFace[name]=v;faces.add(name);
+      if(expressionChannelCount(faces)>MAX_EXPRESSIONS)throw new Error('Animation exceeds 64 facial expression channels (13 preset lanes + up to 51 custom names)');
     }
     const offset=own(k,"hipsOffset")?hipsOffset(k.hipsOffset):undefined;
     if(offset?.some(x=>x!==0))usesHipsTranslation=true;
     return {time,bones:cleanBones,face:cleanFace,hipsOffset:offset};
   });
   if(!bones.size&&!faces.size&&!usesHipsTranslation)throw new Error('Set at least one humanoid bone, facial expression or hips offset before saving');
-  return {title:p.title.trim(),duration:Math.fround(duration),keys,bones:POSE_BONES.filter(n=>bones.has(n)),faces:POSE_FACES.filter(n=>faces.has(n)),usesHipsTranslation};
+  return {title:p.title.trim(),duration:Math.fround(duration),keys,bones:POSE_BONES.filter(n=>bones.has(n)),faces:[...POSE_FACES.filter(n=>faces.has(n)),...[...faces].filter(isCustomFaceName)],usesHipsTranslation};
 }
 
 // Endpoints are held; missing fields mean retain previous value, beginning neutral.
@@ -81,10 +84,10 @@ export function poseToVrma(input:unknown,{glbAdder,writeGlb}:{glbAdder:any,write
   SKELETON.forEach(([name,parent])=>{if(parent)(nodes[idx.get(parent)!].children ||= []).push(idx.get(name));});
   const roots=[idx.get('hips')!];
   const humanBones=Object.fromEntries(SKELETON.map(([name],i)=>[name,{node:i}]));
-  const exprNodes:Record<string,{node:number}>={};
-  for(const name of p.faces){const node=nodes.length;nodes.push({name:`expr_${name}`});roots.push(node);exprNodes[name]={node};}
+  const exprNodes:Record<string,{node:number}>=Object.create(null),presetNodes:Record<string,{node:number}>=Object.create(null),customNodes:Record<string,{node:number}>=Object.create(null);
+  for(const name of p.faces){const node=nodes.length;nodes.push({name:isStandardFaceName(name)?`expr_${name}`:`expr_${name}_weight`});roots.push(node);exprNodes[name]={node};(isStandardFaceName(name)?presetNodes:customNodes)[name]={node};}
   const ext:any={specVersion:'1.0',humanoid:{humanBones}};
-  if(p.faces.length)ext.expressions={preset:exprNodes};
+  if(p.faces.length)ext.expressions={...(Object.keys(presetNodes).length?{preset:presetNodes}:{}),...(Object.keys(customNodes).length?{custom:customNodes}:{})};
   const json:any={asset:{version:'2.0',generator:'Anim Studio (Pose Editor)'},scene:0,scenes:[{nodes:roots}],nodes,extensionsUsed:['VRMC_vrm_animation'],extensions:{VRMC_vrm_animation:ext}};
   const glb=glbAdder(json,Buffer.alloc(0)),samplers:any[]=[],channels:any[]=[];
   const times=p.keys.map(k=>k.time);

@@ -54,11 +54,11 @@ function guideGo(page,sub) {
  if(page==="automation"&&autoView==="astra")checkWalkPlace();
 }
 function guideImport(){guideGo("library","my");startImport();}
-function guideCreateLabel(){return lang==="ru"?"Создать анимацию":"Create animation";}
+function guideCreateLabel(){return (lang==="ru"?"Создать анимацию":"Create animation")+' <small aria-hidden="true" class="muted" style="border:1px solid var(--line);border-radius:4px;padding:1px 3px">'+(lang==="ru"?"Тест":"Experimental")+'</small>';}
 let guideCreating=false;
-async function guideCreate(){
+async function guideCreate(importId=null,captureFromMedia=false){
  if(guideCreating||document.querySelector(".pose-shell"))return;guideCreating=true;
- try{const ed=await loadEditor();await ed.create({lang,call,esc,toast,ask,onCreated:async a=>{dirty=true;banner=null;guideGo("library","my");await refresh();openAnim=a.id;cat.query=a.id;render();}});}
+ try{const ed=await loadEditor();await ed.create({lang,call,esc,toast,ask,importId,captureFromMedia,onCreated:async a=>{dirty=true;banner=null;guideGo("library","my");await refresh();openAnim=a.id;cat.query=a.id;render();}});}
  catch(e){toast(e.message||String(e));}finally{guideCreating=false;}
 }
 function guideDetail(key,title,body,hint=""){
@@ -82,14 +82,14 @@ function guideHeader(){
 }
 function guideStep(n,title,body,actions){return `<article class="guide-step"><span class="guide-number">${n}</span><div class="guide-step-main"><h3>${GT(title)}</h3><p>${GT(body)}</p><div class="guide-step-actions">${actions}</div></div></article>`;}
 function guideStart(){
- const primary=`<button class="btn primary" onclick="guideGo('library','starter')">${GT("browse")}</button><button class="btn" onclick="guideImport()">${GT("import")}</button><button class="btn" onclick="guideCreate()">${guideCreateLabel()}</button><button class="btn" onclick="guideGo('library','sources')">${sourceT("tab")}</button>`;
+ const primary=`<button class="btn primary" onclick="guideGo('library','starter')">${GT("browse")}</button><button class="btn" onclick="guideImport()">${GT("import")}</button><button class="btn" onclick="guideCreate()">${guideCreateLabel()}</button><button class="btn" onclick="guideCreate(null,true)">${lang==="ru"?"По фото / видео · тест":"From photo / video · beta"}</button><button class="btn" onclick="guideGo('library','sources')">${sourceT("tab")}</button>`;
  return `<section class="guide-intro"><div><div class="guide-kicker">${GT("guideTitle")}</div><h2 id="guide-heading" tabindex="-1">${GT("intro")}</h2></div><div class="guide-orbit" aria-hidden="true">✦</div></section>
  <div class="guide-steps">${guideStep(1,"step1","step1body",primary)}${guideStep(2,"step2","step2body",`<button class="btn" onclick="guideGo('library','my')">${GT("my")} · ${st.anims.length}</button>`)}${guideStep(3,"step3","step3body",`<button class="btn apply" onclick="apply()" ${busy?"disabled":""}>${GT("apply")}</button>`)}</div>
  <section class="card guide-next"><div><h2>${GT("next")}</h2><p class="muted">${GT("nextbody")}</p></div><button class="btn" onclick="guideGo('automation','companion')">${GT("assign")}</button></section>
  <section class="card guide-faq"><h2>${GT("help")}</h2>${[1,2,3,4,5,6].map(i=>guideDetail("faq"+i,GT("q"+i),`<p>${GT("a"+i)}</p>`)).join("")}</section>`;
 }
 function guideLibrary(){
- return `<section class="card guide-library"><div class="guide-page-head"><div><h2 id="guide-heading" tabindex="-1">${GT("library")}</h2><p class="muted">${GT("libraryHint")}</p></div><div class="row"><button class="btn primary" onclick="guideCreate()">${guideCreateLabel()}</button><button class="btn" onclick="guideImport()">${GT("import")}</button></div></div>${catalogSelector()}</section>`;
+ return `<section class="card guide-library"><div class="guide-page-head"><div><h2 id="guide-heading" tabindex="-1">${GT("library")}</h2><p class="muted">${GT("libraryHint")}</p></div><div class="row"><button class="btn primary" onclick="guideCreate()">${guideCreateLabel()}</button><button class="btn" onclick="guideCreate(null,true)">${lang==="ru"?"По фото / видео · тест":"From photo / video · beta"}</button><button class="btn" onclick="guideImport()">${GT("import")}</button></div></div>${catalogSelector()}</section>`;
 }
 function guideAutomation(){
  return `<section class="card guide-automation"><h2 id="guide-heading" tabindex="-1">${GT("automation")}</h2><p class="muted">${GT("autoHint")}</p><div class="catalog-tabs" role="tablist"><button role="tab" aria-selected="${autoView==="companion"}" class="btn ${autoView==="companion"?"primary":""}" onclick="guideGo('automation','companion')">${GT("cl")}</button><button role="tab" aria-selected="${autoView==="astra"}" class="btn ${autoView==="astra"?"primary":""}" onclick="guideGo('automation','astra')">${GT("astra")}</button></div>${autoView==="companion"?`<p class="guide-soft">${GT("clHint")}</p>${catalogSelector()}`:`<p class="guide-soft">${GT("reactIntro")}</p>${guideDetail("time",T("life"),lifeCard())}${guideDetail("walk",T("walk"),walkCard())}${guideDetail("work",T("work"),workCard())}${guideDetail("mood",T("mood"),moodCard())}${guideDetail("outfit",T("outfit"),outfitCard())}`}</section>`;

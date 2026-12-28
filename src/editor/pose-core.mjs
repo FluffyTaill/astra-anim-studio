@@ -1,7 +1,8 @@
 // Model-independent pose math shared by the creator UI and its regression tests.
 // Quaternions are normalized humanoid local rotations, XYZW.
+import {STANDARD_FACE_NAMES,validExpressionName,MAX_EXPRESSIONS,expressionChannelCount} from '../expression-names.mjs';
 export const IDENTITY = [0, 0, 0, 1];
-export const FACE_KEYS = ["happy", "angry", "sad", "relaxed", "surprised"];
+export const FACE_KEYS = [...STANDARD_FACE_NAMES];
 export const MAX_KEYS = 40;
 const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
 export function normalized(q) {
@@ -17,14 +18,15 @@ export function slerp(a,b,u) {
   const angle=Math.acos(dot),scale=Math.sin(angle);
   return normalized(a.map((x,i)=>(x*Math.sin((1-u)*angle)+b[i]*Math.sin(u*angle))/scale));
 }
-export function neutralPose(boneNames) {
+export function neutralPose(boneNames,expressions=FACE_KEYS) {
+  const names=[...new Set(expressions)];if(expressionChannelCount(names)>MAX_EXPRESSIONS||names.some(n=>!validExpressionName(n)))throw Error("Invalid expression channels");
   const bones=Object.fromEntries(boneNames.map(b=>[b,IDENTITY.slice()]));
   // A relaxed starting pose on the universal VRM normalized coordinate system:
   // left arm extends +X in T-pose, right arm -X. Rotate toward -Y.
   const rad=65*Math.PI/180/2;
   if(bones.leftUpperArm)bones.leftUpperArm=[0,0,-Math.sin(rad),Math.cos(rad)];
   if(bones.rightUpperArm)bones.rightUpperArm=[0,0,Math.sin(rad),Math.cos(rad)];
-  return {bones,face:Object.fromEntries(FACE_KEYS.map(k=>[k,0])),hipsOffset:[0,0,0]};
+  return {bones,face:Object.fromEntries(names.map(k=>[k,0])),hipsOffset:[0,0,0]};
 }
 export function clonePose(p) {
   return {bones:Object.fromEntries(Object.entries(p.bones).map(([k,v])=>[k,v.slice()])),face:{...p.face},hipsOffset:(p.hipsOffset||[0,0,0]).slice()};
@@ -39,7 +41,7 @@ export function interpolate(keys,time) {
   const raw=(time-a.time)/(b.time-a.time),mode=keyEase(a);
   const u=raw>=1?1:mode==="hold"?0:mode==="smooth"?raw*raw*(3-2*raw):raw;
   return {bones:Object.fromEntries([...new Set([...Object.keys(a.bones),...Object.keys(b.bones)])].map(k=>[k,slerp(a.bones[k]||IDENTITY,b.bones[k]||a.bones[k]||IDENTITY,u)])),
-    face:Object.fromEntries(FACE_KEYS.map(k=>[k,(a.face[k]||0)+((b.face[k]||0)-(a.face[k]||0))*u])),hipsOffset:[0,1,2].map(i=>(a.hipsOffset?.[i]||0)+((b.hipsOffset?.[i]||0)-(a.hipsOffset?.[i]||0))*u)};
+    face:Object.fromEntries([...new Set([...FACE_KEYS,...Object.keys(a.face||{}),...Object.keys(b.face||{})])].map(k=>[k,(a.face[k]||0)+((b.face[k]||0)-(a.face[k]||0))*u])),hipsOffset:[0,1,2].map(i=>(a.hipsOffset?.[i]||0)+((b.hipsOffset?.[i]||0)-(a.hipsOffset?.[i]||0))*u)};
 }
 export const keyIndex=(keys,t)=>keys.findIndex(k=>Math.abs(k.time-t)<.005);
 export function record(keys,t,p) {
@@ -80,7 +82,7 @@ export function moveKeyTime(keys,index,value,snap=0){
 export function mirrorPose(p,subset=null){
  const out={bones:{},face:{},hipsOffset:[0,0,0]},names=subset?new Set(subset):null;
  for(const [name,v] of Object.entries(p.bones||{})){if(names&&!names.has(name))continue;const target=name.startsWith("left")?"right"+name.slice(4):name.startsWith("right")?"left"+name.slice(5):name;out.bones[target]=normalized([v[0],-v[1],-v[2],v[3]]);}
- if(!names){out.face={...p.face};out.hipsOffset=[-(p.hipsOffset?.[0]||0),p.hipsOffset?.[1]||0,p.hipsOffset?.[2]||0];}
+ if(!names){out.face={...p.face};const l=Object.hasOwn(out.face,'blinkLeft'),r=Object.hasOwn(out.face,'blinkRight');const a=out.face.blinkLeft,b=out.face.blinkRight;if(r)out.face.blinkLeft=b;else delete out.face.blinkLeft;if(l)out.face.blinkRight=a;else delete out.face.blinkRight;out.hipsOffset=[-(p.hipsOffset?.[0]||0),p.hipsOffset?.[1]||0,p.hipsOffset?.[2]||0];}
  else if(names.has("hips"))out.hipsOffset=[-(p.hipsOffset?.[0]||0),p.hipsOffset?.[1]||0,p.hipsOffset?.[2]||0];
  return out;
 }

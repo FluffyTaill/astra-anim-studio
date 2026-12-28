@@ -57,7 +57,7 @@ test('neutral pose and full preset accepted; malformed path/mesh/state rejected 
   {...project,camera:{position:[1,1,1],target:[1,1,1]}},
   {...project,workspace:{sidePath:'C:/'}},{...project,pins:[['head',[0,0,0],[0,0,0,1],null,null]]},
   {...project,draft:undefined,draftDirty:true},{...project,keys:[{time:0,...pose,hipsOffset:[0,-1,0]},project.keys[2]]},
-  {...project,keys:[{time:0,...pose,face:{unknown:1}},project.keys[2]]},
+  {...project,keys:[{time:0,...pose,face:{lookUp:1}},project.keys[2]]},
   {...project,keys:[{time:0,...pose,bones:JSON.parse('{"__proto__":[0,0,0,1]}')},project.keys[2]]},
   {...project,title:'\n\u0000'}
  ])await assert.rejects(H.poseProjectSave({id:item.id,project:bad}),/Invalid/);

@@ -327,6 +327,7 @@ function animRow(a) {
       </div>
       <div class="guide-motion-actions">
       ${canPreview?`<button class="btn primary" onclick="openEditor('${a.id}')">${GT("edit")}</button>`:""}
+      ${["vrma","fbx"].includes(a.kind)?`<button class="btn" onclick="guideCreate('${esc(a.id)}')">${lang==="ru"?"Открыть в редакторе поз":"Open in pose editor"}</button>`:""}
       ${canPreview?`<button class="btn" onclick="guideDesktop('${a.id}')" ${busy?"disabled":""}>${GT("desktop")}</button>`:""}
       </div>
       ${canPreview?`<p class="muted guide-edit-hint">${GT("editHint")}</p>`:""}
