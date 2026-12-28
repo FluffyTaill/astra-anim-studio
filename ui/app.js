@@ -216,21 +216,9 @@ async function refresh() {
   }
 }
 
-function render() {
-  const ch = st.characters;
-  const root = document.getElementById("root");
-  root.innerHTML = `
-  <div class="top">
-    <div><h1><span>Anim Studio</span></h1><div class="sub">${T("sub")}</div></div>
-    <div class="row">
-      <button class="btn" onclick="toggleLang()">${lang === "ru" ? "EN" : "RU"}</button>
-      <button class="btn" onclick="call('openFolder')">${T("folder")}</button>
-      <button class="btn primary" onclick="startImport()">${T("add")}</button>
-      <button class="btn apply ${dirty ? "dirty" : ""}" id="applyBtn" onclick="apply()" ${busy ? "disabled" : ""}>${busy ? T("applying") : T("apply")}</button>
-    </div>
-  </div>
-  ${banner ? `<div class="${banner.cls}">${banner.html ?? esc(banner.text)}</div>` : dirty ? `<div class="notice">${T("dirty")}</div>` : ""}
-  <div class="card">
+function characterCard() {
+  const ch=st.characters||{list:[]};
+  return `<div class="card">
     <h2>${T("chars")}</h2>
     <div class="muted" style="margin-bottom:10px">${T("charsHint")}</div>
     ${ch.activeIsBuiltin ? `<div class="notice">${T("builtin")}</div>` : ""}
@@ -244,19 +232,9 @@ function render() {
       ${T("copyTo")} <select class="text" style="width:auto" id="copyDst">${ch.list.map((c) => `<option value="${esc(c.id)}" ${c.active ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
       <button class="btn" onclick="copyAnims()">${T("copyBtn")}</button></div>
       <div class="muted" style="margin-top:4px">${T("copyHint")}</div>` : ""}
-  </div>
-  <div class="card">
-    <h2>${T("anims")}</h2>
-    ${st.ownPackable ? `<div class="notice">${T("ownPackNeed")} <button class="btn primary" style="margin-left:8px" onclick="makeOwnPack()" ${busy ? "disabled" : ""}>${T("ownPackBtn")}</button></div>` : ""}
-    ${st.anims.length ? st.anims.map(animRow).join("") : `<div class="empty">${T("none")}</div>`}
-  </div>
-  ${lifeCard()}
-  ${walkCard()}
-  ${workCard()}
-  ${moodCard()}
-  ${outfitCard()}
-  ${stickerCard()}
-  <div class="card">
+  </div>`;
+}
+function danceSettingsCard() { return `<div class="card">
     <h2>${T("settings")}</h2>
     <div class="opts" style="margin-bottom:10px">
       <div class="opt" title="${esc(T("beatHint"))}"><div class="switch ${st.beatSync !== false ? "on" : ""}" onclick="setBeat(${st.beatSync === false})"></div>${T("beat")}</div>
@@ -266,10 +244,12 @@ function render() {
       <input class="text" style="width:70px" type="number" min="5" value="${st.reroll[0]}" onchange="setReroll(this.value, null)"> ${T("to")}
       <input class="text" style="width:70px" type="number" min="6" value="${st.reroll[1]}" onchange="setReroll(null, this.value)"> ${T("sec")}
     </div>
-  </div>
-  <div class="card"><details><summary>${T("help")}</summary>${T("helpBody")}</details></div>`;
+  </div>`; }
+function render() {
+  const catalogFocused=catalogFocus();
+  document.getElementById("root").innerHTML=guideShell();
+  catalogRestore(catalogFocused);
 }
-
 // One open at a time: a click on an animation's header opens its settings under it, a second closes them.
 let openAnim = (() => {
   try { return localStorage.getItem("as-open") || null; } catch { return null; }
@@ -310,48 +290,54 @@ async function clearFaceKeys(id) {
 }
 
 function animRow(a) {
-  const w = a.idle?.weight ?? 0.15;
-  const open = openAnim === a.id;
-  // a click on a control inside the header must not open or close the settings
-  const stop = "event.stopPropagation();";
-  return `<div class="anim ${a.enabled ? "" : "off"} ${open ? "open" : ""}">
-    <div class="anim-head" onclick="toggleAnim('${a.id}')" title="${esc(T(open ? "collapse" : "expand"))}">
-      <span class="caret">${open ? "▾" : "▸"}</span>
-      <div class="anim-name">
-        <div class="name">${esc(a.title)}</div>
-        <div class="meta">${esc(a.kind.toUpperCase())} · ${a.duration || "?"} ${T("sec")} · ${esc(animSummary(a))}</div>
-      </div>
-      <div class="row" onclick="${stop}">
-        <button class="btn primary" onclick="preview('${a.id}')" ${busy ? "disabled" : ""}>${previewing === a.id ? T("showing") : T("show")}</button>
-        ${a.kind === "glb" ? "" : `<button class="btn" onclick="openEditor('${a.id}')">${T("edit")}</button>`}
-        <div class="switch ${a.enabled ? "on" : ""}" title="${esc(T("enabled"))}" onclick="upd('${a.id}', {enabled: ${!a.enabled}})"></div>
+  const w=a.idle?.weight??.15,open=openAnim===a.id;
+  const canPreview=a.kind!=="glb";
+  return `<article class="anim ${a.enabled?"":"off"} ${open?"open":""}">
+    <div class="anim-head" onclick="toggleAnim('${a.id}')">
+      <div class="anim-name"><div class="name">${esc(a.title)}</div>
+        <div class="meta">${esc(a.kind.toUpperCase())} · ${a.duration||"?"} ${T("sec")} · <span class="anim-status ${a.enabled?"active":""}">${GT(a.enabled?"available":"unavailable")}</span></div>
+        <div class="meta anim-when-summary">${esc(animSummary(a))}</div></div>
+      <div class="row anim-main-actions" onclick="event.stopPropagation()">
+      <button class="catalog-star ${a.favorite?"on":""}" aria-label="${CT("fav")}" aria-pressed="${!!a.favorite}" title="${CT("fav")}" onclick="catalogFavorite('${a.id}')">${a.favorite?"★":"☆"}</button>
+      ${canPreview?`<button class="btn primary" onclick="openReadOnlyPreview('${a.id}')">${GT("preview")}</button>`:`<button class="btn" onclick="guideDesktop('${a.id}')" ${busy?"disabled":""}>${GT("desktop")}</button>`}
+      <button class="btn" aria-expanded="${open}" onclick="toggleAnim('${a.id}')">${open?T("collapse"):GT("settings")}</button>
       </div>
     </div>
-    ${open ? `<div class="anim-body">
+    ${open?`<div class="anim-body guide-anim-body">
+      <label class="guide-enable"><input type="checkbox" ${a.enabled?"checked":""} onchange="upd('${a.id}',{enabled:this.checked})"> ${GT("enable")}</label>
+      <div class="guide-playwhen"><label class="guide-enable"><input type="checkbox" ${a.base?"checked":""} ${st.basePack?"":"disabled"} onchange="upd('${a.id}',{base:this.checked})"> ${T("inPack")}</label><p class="muted">${lang==="ru"?"Нужно для запуска из Companion Life и команд Astra. После изменения нажми «Применить».":"Required for Companion Life and Astra commands. Apply after changing."}</p>${!st.basePack&&st.ownPackable?`<button class="btn" onclick="makeOwnPack()">${T("ownPackBtn")}</button>`:""}</div>
+      <div class="guide-playwhen"><h3>${GT("when")}</h3><p class="muted">${GT("whenHint")}</p>
       <div class="opts">
-        <div class="opt">${T("impTitle")} <input class="text" style="width:260px" value="${esc(a.title)}" onchange="upd('${a.id}', {title: this.value})"></div>
-        <div class="opt muted">${T("state")} <code title="${esc(T("stateHint"))}" onclick="copyState('as_${a.id}')">as_${esc(a.id)}</code>${a.source ? ` · ${esc(a.source)}` : ""}</div>
-      </div>
-      <div class="opts">
-        <div class="opt"><div class="switch ${a.idle?.on ? "on" : ""}" onclick="upd('${a.id}', {idle: {on: ${!a.idle?.on}}})"></div>${T("bored")}
+        <div class="opt"><label class="catalog-toggle"><input type="checkbox" ${a.idle?.on?"checked":""} onchange="upd('${a.id}',{idle:{on:this.checked}})">${T("bored")}</label>
           ${a.idle?.on ? `<span class="muted">${T("rare")}</span><input type="range" min="0" max="100" value="${weightToSlider(w)}" onchange="upd('${a.id}', {idle: {weight: sliderToWeight(this.value)}})"><span class="muted">${T("often")}</span>` : ""}
         </div>
         <div class="opt">${T("music")}:
-          ${["slow", "mid", "fast"].map((b) => `<span class="chip ${a.music?.[b] ? "on" : ""}" onclick="upd('${a.id}', {music: {${b}: ${!a.music?.[b]}}})">${T(b)}</span>`).join("")}
+          ${["slow", "mid", "fast"].map((b) => `<button type="button" class="chip ${a.music?.[b]?"on":""}" aria-pressed="${!!a.music?.[b]}" onclick="upd('${a.id}',{music:{${b}:${!a.music?.[b]}}})">${T(b)}</button>`).join("")}
         </div>
         ${st.beatSync !== false && ["slow", "mid", "fast"].some((b) => a.music?.[b]) ? `<div class="opt" title="${esc(T("tempoHint"))}">${T("tempo")}
           <input class="text" type="number" min="40" max="240" style="width:70px" value="${a.bpm ?? ""}" placeholder="${a.bpmAuto || 120}" onchange="upd('${a.id}', {bpm: this.value})"> BPM
           <span class="muted">${T("tempoAuto")(a.bpmAuto)}</span></div>` : ""}
         <div class="opt" title="${esc(T("timesHint"))}">${T("times")}:
-          ${PERIODS.map((p) => `<span class="chip ${timesOf(a).includes(p) ? "on" : ""}" onclick="toggleTime('${a.id}', '${p}')">${T(p)}</span>`).join("")}
+          ${PERIODS.map((p) => `<button type="button" class="chip ${timesOf(a).includes(p)?"on":""}" aria-pressed="${timesOf(a).includes(p)}" onclick="toggleTime('${a.id}','${p}')">${T(p)}</button>`).join("")}
         </div>
         ${st.characters.list.filter((c) => c.attached).length > 1 ? `<div class="opt">${T("forWhom")}:
           ${st.characters.list.filter((c) => c.attached).map((c) => `<span class="chip ${(a.skip || []).includes(c.id) ? "" : "on"}" onclick="toggleWho('${a.id}', '${esc(c.id)}')">${esc(c.name)}</span>`).join("")}
         </div>` : ""}
       </div>
+      </div>
+      <div class="guide-motion-actions">
+      ${canPreview?`<button class="btn primary" onclick="openEditor('${a.id}')">${GT("edit")}</button>`:""}
+      ${canPreview?`<button class="btn" onclick="guideDesktop('${a.id}')" ${busy?"disabled":""}>${GT("desktop")}</button>`:""}
+      </div>
+      ${canPreview?`<p class="muted guide-edit-hint">${GT("editHint")}</p>`:""}
+      ${guideDetail("animation-"+a.id,GT("expert"),`<div class="opts">
+        <label class="opt">${CT("category")} <select class="text" style="width:auto" onchange="catalogCategory('${a.id}',this.value)">${CAT_TYPES.map(c=>catOption(c,CT(c),a.category)).join("")}</select></label>
+        <div class="opt">${T("impTitle")} <input class="text" style="width:260px" value="${esc(a.title)}" onchange="upd('${a.id}', {title: this.value})"></div>
+        <div class="opt muted">${T("state")} <code title="${esc(T("stateHint"))}" onclick="copyState('as_${a.id}')">as_${esc(a.id)}</code>${a.source ? ` · ${esc(a.source)}` : ""}</div>
+      </div>
       <div class="opts">
         <div class="opt"><div class="switch ${a.inplace ? "on" : ""}" onclick="upd('${a.id}', {inplace: ${!a.inplace}})"></div>${T("inplace")}</div>
-        <div class="opt" title="${esc(T(st.basePack ? "inPackHint" : "inPackNone"))}"><div class="switch ${a.base ? "on" : ""} ${st.basePack ? "" : "disabled"}" onclick="${st.basePack ? `upd('${a.id}', {base: ${!a.base}})` : ""}"></div>${T("inPack")}</div>
+
         <div class="opt">${T("speed")} <input type="range" min="50" max="150" value="${Math.round((a.speed || 1) * 100)}" onchange="upd('${a.id}', {speed: this.value / 100})"><span class="muted">×${(a.speed || 1).toFixed(2)}</span></div>
         ${a.kind === "glb" ? "" : `
         <div class="opt">${T("face")}
@@ -365,12 +351,10 @@ function animRow(a) {
           </select></div>
         <div class="opt" title="${esc(T("fingersHint"))}">${T("fingersLbl")} <input type="range" min="0" max="60" value="${a.fingers || 0}" onchange="upd('${a.id}', {fingers: Number(this.value)})"><span class="muted">${a.fingers ? `${a.fingers}°` : T("fingersStraight")}</span></div>`}
       </div>
-      <div class="row" style="justify-content:flex-end">
-        <button class="btn" onclick="toggleAnim('${a.id}')">${T("collapse")}</button>
-        <button class="btn danger" onclick="del('${a.id}')">${T("del")}</button>
-      </div>
-    </div>` : ""}
-  </div>`;
+      <div class="row" style="justify-content:flex-end"><button class="btn danger" onclick="del('${a.id}')">${T("del")}</button></div>`)}
+      <div class="muted">${GT("applyHint")}</div>
+    </div>`:""}
+  </article>`;
 }
 
 // ── outfit: which character (her outfits) by the part of the day and the weather ──
@@ -495,23 +479,64 @@ function walkCard() {
       </div></div>` : ""}
   </div>`;
 }
+const WORK_UI={
+ ru:{ready:"Состояния подготовлены. Для фактического проигрывания проверь аватар.",off:"Реакции на работу выключены.",pending:"Нажми «Применить», чтобы записать рабочие состояния в собственный набор персонажа.",no_pack:"Нужен собственный набор текущего VRM. Подключи персонажа и создай набор.",no_idle:"В наборе нет совместимого состояния ожидания (idle). Нельзя безопасно создать рабочие состояния.",no_command:"Команда anim_play не активна. В разделе «Время суток» создай команды и перезапусти Astra.",blocked:"Набор не удалось безопасно обновить. Проверь диагностику.",unknown:"Статус не получен. Обнови проверку.",custom:"Назначенное движение",native:"Движение из собственного набора",idle:"Поза ожидания (не отдельная рабочая анимация)",choose:"Выбери движение",default:"Автоматически / поза ожидания",missing:"Недоступно",refresh:"Обновить проверку",requested:"Команда отправлена; ждём подтверждения от Astra",confirmed:"Astra сообщила о рабочем состоянии",idlePhase:"Рабочее состояние не подтверждено",hint:"Реакции запускаются, когда сама Astra выполняет действия с файлами, кодом и другими инструментами, а не просто при открытом на рабочем столе приложении. Панели и отдельные движения зависят от набора модели.",assignHint:"Можно назначить своё тело/движение для каждого вида работы. Чтобы оно появилось здесь, импортируй VRMA, включи «В набор персонажа» и примени. Если не назначать, используется подходящая нативная поза или idle.",testSent:"Команда отправлена. Проверь аватар; это не подтверждение проигрывания.",testError:"Не удалось запустить тест.",panelsOn:"Панели доступны в наборе.",panelsOff:"Нативная панель не поддерживается этим набором; движение можно настроить отдельно."},
+ en:{ready:"Work states are prepared. Check actual playback on your avatar.",off:"Work reactions are off.",pending:"Click Apply to write work states into the character's local pack.",no_pack:"The active VRM needs a local pack. Attach the character and create a pack.",no_idle:"No compatible idle state in the pack. Work states cannot be safely created.",no_command:"The anim_play command is inactive. Create commands in Time of day and restart Astra.",blocked:"The pack could not be safely updated. Check diagnostics.",unknown:"Status not received. Refresh the check.",custom:"Assigned movement",native:"Movement from own pack",idle:"Idle pose (not a distinct work animation)",choose:"Choose movement",default:"Automatic / idle pose",missing:"Unavailable",refresh:"Refresh diagnostics",requested:"Command sent; waiting for Astra confirmation",confirmed:"Astra reported a work state",idlePhase:"No confirmed work state",hint:"Work reactions run while Astra performs file, code or other tool actions, not simply when a desktop application is open. Panels and distinct body motions depend on the model's pack.",assignHint:"Assign a body motion for each type of work. Import a VRMA, enable Into the character's pack, then Apply. Without an assignment, use a compatible native motion or idle.",testSent:"Command sent. Check the avatar; this does not confirm playback.",testError:"Could not start the test.",panelsOn:"Panels are available in the pack.",panelsOff:"This pack has no compatible native panel; body motions can still be configured separately."}
+};
+const WT=k=>(WORK_UI[lang]||WORK_UI.en)[k]||k;
+async function guideTestWork(kind){
+ try{const result=await call("testWork",{kind});if(!result?.ok)throw Error(result?.issue||WT("testError"));toast(WT("testSent"));await refresh();}
+ catch(error){banner={cls:"notice",text:WT("testError")+" "+String(error.message||error)};render();}
+}
 function workCard() {
-  const W = st.work || {};
-  const kinds = ["browser", "video", "code", "files", "app", "music"];
-  return `<div class="card">
-    <h2>${T("work")}</h2>
-    <div class="muted" style="margin-bottom:10px">${T("workHint")}</div>
-    ${st.basePack ? "" : `<div class="notice">${T("walkNeedPack")}</div>`}
-    <div class="opts" style="margin-bottom:10px">
-      <div class="opt"><div class="switch ${W.on ? "on" : ""}" onclick="setWork({on: ${!W.on}})"></div>${T("workOn")}</div>
-    </div>
-    ${W.on ? `<div class="opts">${kinds.map((k) => `
-      <div class="opt"><div class="switch ${W.kinds?.[k] ? "on" : ""}" onclick="setWork({kinds: {${k}: ${!W.kinds?.[k]}}})"></div>${T("workKinds")[k]}
-        <button class="btn" style="margin-left:6px" onclick="call('testWork', {kind: '${k}'})">${T("workTest")}</button></div>`).join("")}</div>` : ""}
-  </div>`;
+ const W=st.work||{},D=st.workDiagnostic||{},kinds=["browser","video","code","files","app","music"];
+ const status=D.status||"unknown",phase=D.current?.phase||"idle",ready=status==="ready";
+ const choices=Array.isArray(D.choices)?D.choices:[];
+ const selector=k=>{
+  const wanted=W.animations?.[k]||"",body=D.body?.[k],opts=[["",WT("default")],...choices.map(c=>[c.state,c.title||c.state])];
+  if(wanted&&!opts.some(([v])=>v===wanted))opts.push([wanted,WT("missing")+": "+wanted]);
+  const source=body?.source&&["custom","native","idle"].includes(body.source)?WT(body.source):"",unavailable=body?.requested&&(body.source!=="custom"||body.requestedMissing);
+  return `<div class="guide-work-choice"><label>${WT("choose")} <select class="text" aria-label="${esc(WT("choose")+": "+T("workKinds")[k])}" onchange="setWork({animations:{${k}:this.value}})">${opts.map(([v,t])=>`<option value="${esc(v)}" ${v===wanted?"selected":""}>${esc(t)}</option>`).join("")}</select></label>${source?`<small class="muted">${esc(source)}${body.clip?" · "+esc(body.clip):""}${unavailable?" · "+esc(WT("missing"))+": "+esc(body.requested):""}</small>`:""}${typeof body?.panel==="boolean"?`<small class="muted">${WT(body.panel?"panelsOn":"panelsOff")}</small>`:""}</div>`;
+ };
+ return `<div class="card"><h2>${T("work")}</h2><p class="muted">${WT("hint")}</p>
+ <div class="notice guide-work-status" role="status"><b>${esc(WT(status))}</b>${D.issue?`<div class="muted">${esc(D.issue)}</div>`:""}${typeof D.panels==="boolean"?`<div class="muted">${WT(D.panels?"panelsOn":"panelsOff")}</div>`:""}
+ <div>${WT(phase==="confirmed"?"confirmed":phase==="requested"?"requested":"idlePhase")}${D.current?.kind?" · "+esc(T("workKinds")[D.current.kind]||D.current.kind):""}</div><button class="btn" onclick="refresh()">${WT("refresh")}</button></div>
+ ${!st.basePack&&st.ownPackable?`<button class="btn primary" onclick="makeOwnPack()">${T("ownPackBtn")}</button>`:""}
+ <div class="opts"><label class="catalog-toggle"><input type="checkbox" ${W.on?"checked":""} onchange="setWork({on:this.checked})"> ${T("workOn")}</label></div>
+ ${W.on?`<p class="muted">${WT("assignHint")}</p><div class="guide-work-list">${kinds.map(k=>`<article class="guide-work-item"><div class="row"><label class="catalog-toggle"><input type="checkbox" ${W.kinds?.[k]?"checked":""} onchange="setWork({kinds:{${k}:this.checked}})"> ${T("workKinds")[k]}</label><button class="btn" onclick="guideTestWork('${k}')" ${!ready||!W.kinds?.[k]?"disabled":""}>${T("workTest")}</button></div>${W.kinds?.[k]?selector(k):""}</article>`).join("")}</div>`:""}</div>`;
+}
+
+function sleepStatusMessage(status) {
+  const table = lang === "ru" ? {
+    ready:"Сон настроен. Можно проверить на рабочем столе.",
+    off:"Сон выключен.",
+    pending:"Нажми «Применить», чтобы подготовить сон.",
+    no_pack:"Для сна на VRM нужен собственный набор. Дополнительно → Набор и нативные эффекты.",
+    no_idle:"В наборе нет совместимого состояния покоя (interaction-none). Проверь набор модели.",
+    no_command:"Команда сна не найдена. Примени изменения, проверь команды в разделе «Время суток» и перезапусти Astra.",
+    blocked:"Набор не удалось безопасно обновить. Исходные эффекты не изменены. Подробности в диагностике."
+  } : {
+    ready:"Sleep is configured. You can test it on the desktop.",
+    off:"Sleep is turned off.",
+    pending:"Click Apply to prepare sleep.",
+    no_pack:"VRM sleep requires a local pack. Advanced → Pack and native effects.",
+    no_idle:"No compatible idle state (interaction-none) exists. Check the character pack.",
+    no_command:"The sleep command is missing. Apply, check commands under Time of day, and restart Astra.",
+    blocked:"The pack could not be updated safely. Existing effects were preserved. See diagnostics."
+  };
+  return table[status] || "";
+}
+async function guideTestSleep() {
+  try { const result = await call("testSleep");
+    if (result && result.ok === false) throw new Error(sleepStatusMessage(result.status) || result.error || (lang==="ru"?"Не удалось запустить сон":"Could not start sleep"));
+    toast(lang==="ru"?"Команда сна отправлена. Проверь аватар.":"Sleep command sent. Check the avatar.");
+  } catch (error) {
+    banner = { cls:"notice", text: sleepStatusMessage(st.sleepDiagnostic?.status) && st.sleepDiagnostic?.status !== "ready" ? sleepStatusMessage(st.sleepDiagnostic.status) : String(error.message||error).includes("Avatar is busy") ? (lang==="ru"?"Аватар занят. Останови текущее занятие или выйди из игры.":"The avatar is busy. Stop the current activity or leave the game.") : error.message || String(error) };
+    render();
+  }
 }
 function moodCard() {
-  const M = st.mouse || {}, S = st.sleep || {};
+  const M = st.mouse || {}, S = st.sleep || {}, sleepDiag = st.sleepDiagnostic;
   // what she can play right away: a state of her own pack, or a studio animation put in it
   const select = (k) => {
     const own = ["hello", "excited", "shy", "clap", "peace", "kiss", "laugh", "celebrate"];
@@ -533,7 +558,8 @@ function moodCard() {
       <div class="opt" style="justify-content:space-between;min-width:min(460px,100%)"><span>${T("mouseShake")}</span>${select("shake")}</div></div>` : ""}
     ${S.on ? `<div class="row">${T("sleepFrom")} ${hour("from")} ${T("sleepTo")} ${hour("to")} · ${T("sleepAfter")}
       <input class="text" style="width:56px" type="number" min="1" max="120" value="${S.after ?? 5}" onchange="setSleep({after: this.value})"> ${T("sleepMin")}
-      <button class="btn" onclick="call('testSleep')">${T("sleepTest")}</button></div>` : ""}
+      <button class="btn" onclick="guideTestSleep()" ${sleepDiag&&sleepDiag.status!=="ready"?"disabled":""}>${T("sleepTest")}</button></div>
+      ${sleepDiag?`<div role="status" class="notice">${esc(sleepStatusMessage(sleepDiag.status))}${sleepDiag.issue?`<div class="muted">${esc(sleepDiag.issue)}</div>`:""}</div>`:""}` : ""}
   </div>`;
 }
 async function setMouse(patch) {
@@ -744,10 +770,10 @@ async function apply() {
   render();
   try {
     const r = await runJob("apply");
-    if (!r.ok) banner = { cls: "err", text: T("timeout") };
+    if (!r.ok) banner = { cls: "err", text: r.note === "timeout" ? T("timeout") : String(r.note || T("timeout")) };
     else if (r.problems?.length) banner = { cls: "err", text: `${T("problems")}\n${r.problems.join("\n")}` };
     else banner = { cls: "ok", text: T("applied")(r) };
-    dirty = false;
+    if (r.ok && !r.problems?.length) dirty = false;
   } catch (e) {
     banner = { cls: "err", text: e.message };
   }
@@ -836,7 +862,7 @@ ${why}` };
     bg.querySelector("#impOk").disabled = true;
     try {
       const r = await call("importFile", params);
-      banner = { cls: "ok", text: T("added")(r.added.length) };
+      banner = { cls: "ok", text: T("added")(r.added.length)+" "+GT("addedHint") };
       dirty = true;
     } catch (e) {
       banner = { cls: "err", text: e.message };
@@ -846,6 +872,6 @@ ${why}` };
   };
 }
 
-refresh().then(checkWalkPlace).catch((e) => {
+refresh().catch((e) => {
   document.getElementById("root").innerHTML = `<div class="err">Anim Studio: ${esc(e.message)}</div>`;
 });

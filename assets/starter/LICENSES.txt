@@ -1,0 +1,17 @@
+Anim Studio starter animation catalog — 8 CC0 1.0 motions
+https://creativecommons.org/publicdomain/zero/1.0/
+3 motions from Quaternius Universal Animation Library 2 Standard (CC0), 1 Walk_Loop from Universal Animation Library (CC0).
+https://quaternius.com/packs/universalanimationlibrary2.html
+https://quaternius.com/packs/universalanimationlibrary.html
+https://quaternius.itch.io/universal-animation-library-2
+Creator: Quaternius, with animator Gonzalo Furnier. Motion-only VRMA conversion by Anim Studio; original T-pose world axes, horizontal root movement locked; no source mesh included. See tools/build_starter_catalog.py and catalog.json for names/digests.
+2 VRMA motions by へすい / rerofumi (@rerofumi), CC0 with modification and redistribution explicitly allowed: https://booth.pm/en/items/5527394
+Originals 004_hello_1, 007_gekirei. Existing CC0 copies from the user's Companion Life repository. No models or props in the catalog.
+
+2 motion-only VRMA samples (neutral_idle, short_dance) by Quaternius, converted and distributed by 3D Retarget Online, explicitly CC0.
+Source: https://quaternius.itch.io/universal-animation-library
+Distributor: https://3dretarget.com/vrma-viewer
+https://3dretarget.com/market/motions/quaternius-idle/quaternius-idle.vrma
+https://3dretarget.com/market/motions/quaternius-dance/quaternius-dance.vrma
+Terms: https://creativecommons.org/publicdomain/zero/1.0/
+Original file digests preserved in catalog.json.

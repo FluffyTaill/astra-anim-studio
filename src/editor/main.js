@@ -25,7 +25,7 @@ const BONES = [
 
 const L = {
   ru: {
-    title: "Редактор", loading: "Загружаю…", model: "Модель", clip: "Анимация", save: "Сохранить", saved: "Сохранено. Нажми «Применить», чтобы аватар её подхватил.",
+    title: "Редактор", previewTitle:"Предпросмотр", previewOnlyHint:"Только предпросмотр. Рабочий стол не меняется.", editFlowHint:"Сохранить записывает изменения движения. Затем «Применить» обновляет аватар.", addLibrary:"Добавить в библиотеку", loading: "Загружаю…", model: "Модель", clip: "Анимация", save: "Сохранить", saved: "Сохранено. Нажми «Применить», чтобы аватар её подхватил.",
     close: "Закрыть", reset: "Сбросить правки", original: "Оригинал", edited: "С правками", play: "▶", pause: "❚❚", loop: "По кругу",
     basics: "Основное", speed: "Скорость", fade: "Плавный вход и выход", inplace: "На месте", mirror: "Зеркально (левое ↔ правое)",
     fingers: "Пальцы к ладони", fingersOff: "как в анимации", trim: "Обрезка", start: "Начало", end: "Конец", trimHere: "сюда",
@@ -34,10 +34,11 @@ const L = {
     poses: "Позы костей", posesHint: "Поверни кость ползунками (видно сразу) и добавь ключ — поза поверх анимации, между ключами плавно.",
     bone: "Кость", x: "X — кивок / скрутка", y: "Y — поворот / мах вперёд-назад", z: "Z — наклон вбок / поднять-опустить",
     zero: "обнулить", unsaved: "Есть несохранённые правки — закрыть без сохранения?", yes: "Закрыть", no: "Остаться",
+    chooseModel: "Выбрать VRM", loadCurrent: "Текущий аватар", noModel: "Не удалось загрузить текущий аватар. Выбери его VRM-файл вручную.", localPreview: "Локальный VRM для предпросмотра (модель Astra не изменяется)", noWebGL: "Предпросмотр недоступен: Astra не предоставила WebGL 2. Проверь аппаратное ускорение.", frame: "В кадр", invalidModel: "Файл не содержит VRM-аватар.",
     building: "Собираю…", sec: "с", failed: "Не удалось", glb: "Этот формат (GLB с несколькими анимациями) в редакторе не поддерживается."
   },
   en: {
-    title: "Editor", loading: "Loading…", model: "Model", clip: "Animation", save: "Save", saved: "Saved. Click “Apply” for the avatar to pick it up.",
+    title: "Editor", previewTitle:"Preview", previewOnlyHint:"Preview only. The desktop avatar is not changed.", editFlowHint:"Save writes your edits. Then Apply updates the avatar.", addLibrary:"Add to library", loading: "Loading…", model: "Model", clip: "Animation", save: "Save", saved: "Saved. Click “Apply” for the avatar to pick it up.",
     close: "Close", reset: "Reset edits", original: "Original", edited: "Edited", play: "▶", pause: "❚❚", loop: "Loop",
     basics: "Basics", speed: "Speed", fade: "Smooth in and out", inplace: "In place", mirror: "Mirrored (left ↔ right)",
     fingers: "Fingers to the palm", fingersOff: "as animated", trim: "Trim", start: "Start", end: "End", trimHere: "here",
@@ -46,6 +47,7 @@ const L = {
     poses: "Bone poses", posesHint: "Turn a bone with the sliders (shown at once) and add a key — a pose on top of the animation, smooth in between.",
     bone: "Bone", x: "X — nod / twist", y: "Y — turn / swing", z: "Z — tilt / raise-lower",
     zero: "zero", unsaved: "There are unsaved edits — close without saving?", yes: "Close", no: "Stay",
+    chooseModel: "Choose VRM", loadCurrent: "Current avatar", noModel: "Could not load the current avatar. Choose its VRM file manually.", localPreview: "Local VRM for preview (Astra’s model is not changed)", noWebGL: "Preview unavailable: Astra did not provide WebGL 2. Check hardware acceleration.", frame: "Frame model", invalidModel: "The file does not contain a VRM avatar.",
     building: "Building…", sec: "s", failed: "Failed", glb: "This format (a GLB with several animations) can't be edited."
   }
 };
@@ -53,11 +55,14 @@ const L = {
 const CSS = `
 .ed-bg{position:fixed;inset:0;background:var(--color-bg,#07090e);z-index:40;display:flex;flex-direction:column;color:var(--text);font-family:inherit}
 .ed-top{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line)}
+.ed-flowhint{padding:6px 14px;font-size:12px;color:var(--muted);background:var(--card);border-bottom:1px solid var(--line)}
 .ed-top h3{margin:0;font-size:16px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ed-main{flex:1;display:flex;min-height:0}
 .ed-view{flex:1;position:relative;min-width:0}
 .ed-view canvas{display:block;width:100%;height:100%}
-.ed-msg{position:absolute;left:14px;top:12px;font-size:12px;color:var(--muted);pointer-events:none}
+.ed-model-tools{position:absolute;bottom:12px;left:12px;right:12px;display:flex;gap:6px;flex-wrap:wrap;z-index:2}
+.ed-model-tools .btn{font-size:12px;padding:6px 10px}
+.ed-msg{position:absolute;left:14px;right:14px;top:12px;font-size:12px;color:var(--text);pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere;z-index:2;background:var(--card);padding:8px 10px;border-radius:7px;max-width:85%}.ed-msg:empty{display:none}
 .ed-side{width:340px;max-width:44vw;overflow:auto;border-left:1px solid var(--line);background:var(--card);padding:12px 14px}
 .ed-side section{border-bottom:1px solid var(--line);padding:10px 0}
 .ed-side h4{margin:0 0 8px;font-size:13px}
@@ -79,12 +84,15 @@ const CSS = `
 .ed-seg{display:flex;border:1px solid var(--line2);border-radius:10px;overflow:hidden}
 .ed-seg button{background:none;border:0;color:var(--muted);padding:7px 11px;cursor:pointer;font-weight:600;font-size:12px}
 .ed-seg button.on{background:var(--accent-soft);color:var(--accent-text)}
+.ed-bg [hidden]{display:none!important}
+@media(max-width:640px){.ed-top{flex-wrap:wrap;gap:5px;padding:7px 10px}.ed-top h3{flex-basis:100%}.ed-top .btn{padding:6px 8px}.ed-main{flex-direction:column}.ed-view{min-height:160px;flex:1}.ed-side{width:100%;max-width:100%;max-height:45%;flex:1;border-left:0;border-top:1px solid var(--line)}.ed-bar{gap:5px;padding:8px;flex-wrap:wrap}.ed-time{min-width:auto}.ed-model-tools .btn{font-size:11px;padding:5px 7px}}
 `;
 
-let cachedModel = null; // { key, vrm } — her body is loaded once per page
+let cachedModel = null; // { key, buffer } — bytes only; each WebGL context owns its parsed scene
 
 export async function open(anim, ctx) {
   const lang = L[ctx.lang] ? ctx.lang : "en";
+  const previewOnly = !!ctx.previewOnly;
   const T = (k) => L[lang][k];
   if (anim.kind === "glb") return ctx.toast(T("glb"));
   if (!document.getElementById("ed-css")) {
@@ -96,17 +104,19 @@ export async function open(anim, ctx) {
   const esc = ctx.esc;
   const bg = document.createElement("div");
   bg.className = "ed-bg";
-  bg.innerHTML = `<div class="ed-top"><h3>${T("title")} · ${esc(anim.title)}</h3>
+  bg.innerHTML = `<div class="ed-top"><h3>${T(previewOnly?"previewTitle":"title")} · ${esc(anim.title)}</h3>
       <div class="ed-seg"><button data-v="edited" class="on">${T("edited")}</button><button data-v="original">${T("original")}</button></div>
       <button class="btn" data-a="reset">${T("reset")}</button>
-      <button class="btn primary" data-a="save">${T("save")}</button>
-      <button class="btn" data-a="close">${T("close")}</button></div>
-    <div class="ed-main"><div class="ed-view"><div class="ed-msg">${T("loading")}</div></div><div class="ed-side"></div></div>
+      <button class="btn primary" data-a="save" disabled>${T("save")}</button>
+      ${previewOnly&&ctx.onAdd?`<button class="btn primary" data-a="sample-add">${T("addLibrary")}</button>`:""}<button class="btn" data-a="close">${T("close")}</button></div>
+    <div class="ed-flowhint">${T(previewOnly?"previewOnlyHint":"editFlowHint")}</div>
+    <div class="ed-main"><div class="ed-view"><div class="ed-msg" role="status">${T("loading")}</div><div class="ed-model-tools"><button class="btn" data-a="model-current">${T("loadCurrent")}</button><button class="btn" data-a="model-file">${T("chooseModel")}</button><button class="btn" data-a="frame">${T("frame")}</button><input class="ed-model-input" type="file" accept=".vrm" hidden></div></div><div class="ed-side"></div></div>
     <div class="ed-bar"><button class="btn" data-a="play">${T("pause")}</button>
       <input type="range" class="ed-scrub" min="0" max="1" step="0.01" value="0">
       <span class="ed-time">0.00 / 0.00 ${T("sec")}</span>
       <label class="muted"><input type="checkbox" class="ed-loop" checked> ${T("loop")}</label></div>`;
   document.body.appendChild(bg);
+  if (previewOnly) { bg.querySelector(".ed-side").hidden=true; bg.querySelector(".ed-side").style.display="none"; bg.querySelector("[data-a=save]").hidden=true; bg.querySelector("[data-a=reset]").hidden=true; bg.querySelector(".ed-seg").hidden=true; }
   const view = bg.querySelector(".ed-view"), side = bg.querySelector(".ed-side"), msg = bg.querySelector(".ed-msg");
   const scrub = bg.querySelector(".ed-scrub"), timeEl = bg.querySelector(".ed-time"), loopEl = bg.querySelector(".ed-loop");
   const say = (t) => (msg.textContent = t || "");
@@ -120,7 +130,7 @@ export async function open(anim, ctx) {
     bones: Object.entries(e0.bones || {}).flatMap(([b, keys]) => keys.map(([t, x, y, z]) => ({ t, b, r: [x, y, z] }))),
     bone: "head", live: [0, 0, 0]
   };
-  let dirty = false, mode = "edited", playing = true, closed = false;
+  let dirty = false, mode = "edited", playing = true, closed = false, loadSeq = 0, loading = true;
   const editOut = () => {
     const face = {}, bones = {};
     for (const k of st.face) (face[k.x] = face[k.x] || []).push([k.t, k.w]);
@@ -130,12 +140,20 @@ export async function open(anim, ctx) {
   const payload = () => ({ id: anim.id, edit: editOut(), fingers: st.fingers, inplace: st.inplace, expr: st.expr });
 
   // ── three.js ──
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); }
+  catch (err) {
+    say(T("noWebGL"));
+    bg.querySelector("[data-a=close]").onclick = () => bg.remove();
+    bg.querySelectorAll("button:not([data-a=close]):not([data-a=sample-add])").forEach(b => b.disabled = true);
+    if(previewOnly&&ctx.onAdd){const b=bg.querySelector("[data-a=sample-add]");b.onclick=async()=>{b.disabled=true;if(await ctx.onAdd())bg.remove();else b.disabled=false;};}
+    return;
+  }
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   view.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(30, 1, 0.05, 50);
+  const camera = new THREE.PerspectiveCamera(30, 1, 0.01, 100);
   camera.position.set(0, 1.25, 3.4);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.set(0, 1.0, 0);
@@ -144,7 +162,6 @@ export async function open(anim, ctx) {
   const sun = new THREE.DirectionalLight(0xffffff, 2.2);
   sun.position.set(1.5, 3, 2.5);
   scene.add(sun);
-  // the floor grid in Astra's own colours (light or dark theme, the user's accent)
   const css = getComputedStyle(document.documentElement);
   const tone = (name, fallback) => new THREE.Color(css.getPropertyValue(name).trim() || fallback);
   const grid = new THREE.GridHelper(6, 24, tone("--color-accent", "#8b7cff"), tone("--color-text-muted", "#2a2f3d"));
@@ -152,61 +169,141 @@ export async function open(anim, ctx) {
   grid.material.transparent = true;
   scene.add(grid);
   const resize = () => {
-    const w = view.clientWidth, h = view.clientHeight;
+    const w = Math.max(1, view.clientWidth), h = Math.max(1, view.clientHeight);
     renderer.setSize(w, h, false);
-    camera.aspect = w / Math.max(1, h);
+    camera.aspect = w / h;
     camera.updateProjectionMatrix();
   };
-  if (window.__AS_DEBUG) window.__animEditor = { camera, controls, get vrm() { return vrm; } }; // for poking at it from devtools
+  if (window.__AS_DEBUG) window.__animEditor = { camera, controls, get vrm() { return vrm; } };
   const ro = new ResizeObserver(resize);
   ro.observe(view);
   resize();
 
   // ── files from the backend, in pieces ──
-  async function fetchBlob({ token, size }, label) {
+  async function fetchBlob({ token, size }, label, seq = loadSeq) {
+    if (!Number.isSafeInteger(size) || size <= 0 || size > 512 * 1024 * 1024) throw new Error("Invalid file size");
     const out = new Uint8Array(size);
     for (let off = 0; off < size;) {
+      if (closed || seq !== loadSeq) throw new Error("Cancelled");
       const { data } = await ctx.call("readBlob", { token, offset: off });
       const bin = atob(data);
+      if (!bin.length || bin.length > size - off) throw new Error("Incomplete preview file");
       for (let i = 0; i < bin.length; i++) out[off + i] = bin.charCodeAt(i);
-      if (!bin.length) break;
       off += bin.length;
-      if (label) say(`${label}: ${Math.round((off / size) * 100)}%`);
+      if (!closed && seq === loadSeq && label) say(`${label}: ${Math.round((off / size) * 100)}%`);
     }
     return out.buffer;
   }
   const parse = (loader, buf) => new Promise((res, rej) => loader.parse(buf, "", res, rej));
 
   let vrm, mixer, action, clips = {}, duration = 1, info;
-  try {
-    const opened = await ctx.call("editorOpen", { id: anim.id });
-    info = opened.info;
-    const key = `${opened.model.file}:${opened.model.size}`;
-    if (cachedModel?.key !== key) {
-      const loader = new GLTFLoader();
-      loader.register((p) => new VRMLoaderPlugin(p));
-      const gltf = await parse(loader, await fetchBlob(opened.model, `${T("model")} ${opened.model.name}`));
-      const v = gltf.userData.vrm;
-      VRMUtils.removeUnnecessaryVertices(gltf.scene);
-      VRMUtils.rotateVRM0(v);
-      cachedModel = { key, vrm: v };
+  let opened, rawBuffer, editedBuffer;
+  const saveBtn = bg.querySelector("[data-a=save]");
+  function releaseModel() {
+    mixer?.stopAllAction();
+    if (vrm) {
+      mixer?.uncacheRoot(vrm.scene);
+      scene.remove(vrm.scene);
+      VRMUtils.deepDispose(vrm.scene);
     }
-    vrm = cachedModel.vrm;
-    scene.add(vrm.scene);
-    mixer = new THREE.AnimationMixer(vrm.scene);
-    clips.original = await loadClip(opened.raw);
-    clips.edited = await loadClip(opened.clip);
-    play("edited", 0);
-    say("");
-  } catch (err) {
-    say(`${T("failed")}: ${err.message || err}`);
+    vrm = mixer = action = null;
+    clips = {};
   }
-
-  async function loadClip(blob) {
+  function frameModel() {
+    if (!vrm) return;
+    vrm.scene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(vrm.scene, true);
+    if (box.isEmpty()) return;
+    const size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
+    if (![size.x, size.y, size.z, center.x, center.y, center.z].every(Number.isFinite)) return;
+    const halfFov = THREE.MathUtils.degToRad(camera.fov * .5), halfWidth = Math.atan(Math.tan(halfFov) * Math.max(.01, camera.aspect));
+    const dist = Math.max(size.y * .5 / Math.tan(halfFov), size.x * .5 / Math.tan(halfWidth), .25) * 1.25 + size.z * .5;
+    controls.target.copy(center);
+    camera.position.copy(center).add(new THREE.Vector3(0, 0, Math.max(.25, dist)));
+    camera.near = Math.max(.0001, dist / 1000);
+    camera.far = Math.max(50, dist * 20);
+    controls.minDistance = camera.near * 4;
+    controls.maxDistance = camera.far * .5;
+    camera.updateProjectionMatrix();
+    controls.update();
+  }
+  async function loadClipBuffer(buf) {
     const loader = new GLTFLoader();
     loader.register((p) => new VRMAnimationLoaderPlugin(p));
-    const gltf = await parse(loader, await fetchBlob(blob, T("clip")));
+    const gltf = await parse(loader, buf);
+    if (!gltf.userData.vrmAnimations?.length) throw new Error("VRMA clip is invalid");
     return createVRMAnimationClip(gltf.userData.vrmAnimations[0], vrm);
+  }
+  async function loadClip(blob) { return loadClipBuffer(await fetchBlob(blob, T("clip"))); }
+  async function chooseModel(localFile) {
+    const seq = ++loadSeq;
+    ++buildSeq;
+    clearTimeout(buildTimer);
+    loading = true;
+    side.inert = true;
+    saveBtn.disabled = true;
+    say(T("loading"));
+    try {
+      if (!opened || !localFile) {
+        const result = await ctx.call("editorOpen", { id: anim.id });
+        if (closed || seq !== loadSeq) return;
+        opened = result;
+        rawBuffer = editedBuffer = null;
+        info = opened.info;
+        panel();
+      }
+      let buf;
+      if (localFile) {
+        if (!/\.vrm$/i.test(localFile.name) || localFile.size > 512 * 1024 * 1024) throw new Error(T("invalidModel"));
+        buf = await localFile.arrayBuffer();
+      } else {
+        if (!opened.model) { say(T("noModel")); return; }
+        const key = opened.model.key;
+        if (key && cachedModel?.key === key) buf = cachedModel.buffer;
+        else {
+          buf = await fetchBlob(opened.model, `${T("model")} ${opened.model.name}`, seq);
+          if (key && !closed && seq === loadSeq) cachedModel = { key, buffer: buf };
+        }
+      }
+      if (closed || seq !== loadSeq) return;
+      const loader = new GLTFLoader();
+      loader.register((p) => new VRMLoaderPlugin(p));
+      const gltf = await parse(loader, buf);
+      const v = gltf.userData.vrm;
+      if (closed || seq !== loadSeq) { VRMUtils.deepDispose(gltf.scene); return; }
+      if (!v) { VRMUtils.deepDispose(gltf.scene); throw new Error(T("invalidModel")); }
+      VRMUtils.rotateVRM0(v);
+      v.scene.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
+      releaseModel();
+      vrm = v;
+      vrm.update(0);
+      scene.add(vrm.scene);
+      frameModel();
+      mixer = new THREE.AnimationMixer(vrm.scene);
+      // Display the model before fetching animations; a bad clip must not make it disappear.
+      renderer.render(scene, camera);
+      const raw = rawBuffer || await fetchBlob(opened.raw, T("clip"), seq);
+      if (closed || seq !== loadSeq) return;
+      const edited = editedBuffer || await fetchBlob(opened.clip, T("clip"), seq);
+      if (closed || seq !== loadSeq) return;
+      rawBuffer = raw; editedBuffer = edited;
+      const originalClip = await loadClipBuffer(raw);
+      if (closed || seq !== loadSeq) return;
+      const editedClip = await loadClipBuffer(edited);
+      if (closed || seq !== loadSeq) return;
+      clips = { original: originalClip, edited: editedClip };
+      play(mode, 0);
+      vrm.update(0);
+      frameModel();
+      side.inert = previewOnly;
+      saveBtn.disabled = previewOnly;
+      say(localFile ? T("localPreview") : "");
+      if (dirty) { loading = false; rebuild(); }
+    } catch (err) {
+      if (!closed && seq === loadSeq) say(`${T("failed")}: ${err.message || err}\n${T("noModel")}`);
+    } finally {
+      if (seq === loadSeq) loading = false;
+    }
   }
 
   function play(which, at) {
@@ -231,6 +328,7 @@ export async function open(anim, ctx) {
   let buildTimer = 0, buildSeq = 0;
   function rebuild() {
     dirty = true;
+    if (loading || !vrm) return;
     clearTimeout(buildTimer);
     buildTimer = setTimeout(async () => {
       const seq = ++buildSeq;
@@ -411,10 +509,18 @@ export async function open(anim, ctx) {
   top.addEventListener("click", async (ev) => {
     const a = ev.target.dataset.a;
     if (a === "reset") {
+      if (previewOnly || loading || !vrm) return;
       Object.assign(st, { mirror: false, trim: null, face: [], bones: [], fingers: 0, live: [0, 0, 0] });
       panel();
       rebuild();
+    } else if (a === "sample-add") {
+      if(!previewOnly||!ctx.onAdd)return;
+      ev.target.disabled=true;
+      try { if(await ctx.onAdd()) top.querySelector("[data-a=close]").click(); }
+      catch(err){say(`${T("failed")}: ${err.message||err}`);}
+      ev.target.disabled=false;
     } else if (a === "save") {
+      if(previewOnly)return;
       ev.target.disabled = true;
       try {
         await ctx.call("editorSave", { ...payload(), speed: st.speed, fade: st.fade });
@@ -424,19 +530,33 @@ export async function open(anim, ctx) {
       } catch (err) {
         say(`${T("failed")}: ${err.message || err}`);
       }
-      ev.target.disabled = false;
+      ev.target.disabled = loading || !vrm;
     } else if (a === "close") {
       if (dirty && !(await ctx.ask(T("unsaved"), T("yes")))) return;
       closed = true;
+      ++loadSeq; ++buildSeq; clearTimeout(buildTimer);
       document.removeEventListener("keydown", onKey);
       ro.disconnect();
       controls.dispose();
-      mixer?.stopAllAction();
-      if (vrm) scene.remove(vrm.scene); // her model stays cached for the next opening
-      renderer.dispose();
+      releaseModel();
+      grid.geometry.dispose(); grid.material.dispose();
+      renderer.dispose(); renderer.forceContextLoss();
       bg.remove();
     }
   });
+  const modelInput = bg.querySelector(".ed-model-input");
+  // Keep unsaved edits if the user changes the preview model; rebuild them on the new scene.
+  bg.querySelector("[data-a=model-file]").onclick = () => modelInput.click();
+  bg.querySelector("[data-a=model-current]").onclick = () => chooseModel();
+  bg.querySelector("[data-a=frame]").onclick = frameModel;
+  modelInput.onchange = () => { if (modelInput.files?.[0]) chooseModel(modelInput.files[0]); modelInput.value = ""; };
+  renderer.domElement.addEventListener("webglcontextlost", event => {
+    if (closed) return;
+    event.preventDefault();
+    say(T("noWebGL"));
+    saveBtn.disabled = true;
+  });
+  await chooseModel();
 }
 
 window.AnimEditor = { open };

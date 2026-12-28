@@ -1,0 +1,104 @@
+[
+  {
+    "id": "fold_arms",
+    "category": "pose",
+    "ru": "Скрестить руки",
+    "en": "Fold arms",
+    "source": "ual2",
+    "original": "Idle_FoldArms_Loop",
+    "duration": 2.5,
+    "activity": [
+      "think"
+    ],
+    "note": "",
+    "sha256": "a2477bf2335efd069f8a0d643f0976a83a538f67bf79a99123d0205da07ebc1f"
+  },
+  {
+    "id": "no",
+    "category": "emotion",
+    "ru": "Отрицание",
+    "en": "Disagree",
+    "source": "ual2",
+    "original": "Idle_No_Loop",
+    "duration": 2.5,
+    "activity": [],
+    "note": "",
+    "sha256": "ff534f230fbc6bfbf46c7fccb27115a5a7da84b031c870f32fd4108a928deba4"
+  },
+  {
+    "id": "yes",
+    "category": "emotion",
+    "ru": "Согласие (жест рукой)",
+    "en": "Agree (hand gesture)",
+    "source": "ual2",
+    "original": "Yes",
+    "duration": 2.5,
+    "activity": [],
+    "note": "",
+    "sha256": "475401ff0ca6756683be1a06966e2b1336a8fb6456d5bba605b760a94b154ccd"
+  },
+  {
+    "id": "walk",
+    "category": "motion",
+    "ru": "Ходьба на месте",
+    "en": "Walk in place",
+    "source": "ual1",
+    "original": "Walk_Loop",
+    "duration": 1.33,
+    "activity": [],
+    "note": "",
+    "sha256": "70209fe7406ccf506e8a08b5ca92ec99027b8a39077cffa567114df023aa5f5a"
+  },
+  {
+    "id": "hello",
+    "category": "emotion",
+    "ru": "Приветствие",
+    "en": "Greeting",
+    "source": "rerofumi",
+    "original": "fm_hello.vrma",
+    "duration": 15.77,
+    "activity": [
+      "call"
+    ],
+    "note": "",
+    "sha256": "bde5b9d83745ad520b64ff13c05fa640185dc8ba42f76392e16404572de7c3e3"
+  },
+  {
+    "id": "cheer",
+    "category": "emotion",
+    "ru": "Подбодрить",
+    "en": "Cheer up",
+    "source": "rerofumi",
+    "original": "fm_cheer.vrma",
+    "duration": 21.5,
+    "activity": [
+      "yay"
+    ],
+    "note": "",
+    "sha256": "88123be97c20633b926b911c1904aae3cdc790c5416b39788b753749ba087afb"
+  },
+  {
+    "id": "neutral_idle",
+    "category": "pose",
+    "ru": "Спокойное ожидание",
+    "en": "Neutral idle",
+    "source": "retarget",
+    "original": "idle.vrma",
+    "duration": 2.5,
+    "activity": [],
+    "note": "",
+    "sha256": "6a5c20c0ab927a7f87c923b82113fb677cf9315f5b0cbe3d1de4586ae4a0a925"
+  },
+  {
+    "id": "short_dance",
+    "category": "dance",
+    "ru": "Короткий танцевальный цикл",
+    "en": "Short dance loop",
+    "source": "retarget",
+    "original": "dance.vrma",
+    "duration": 1.0,
+    "activity": [],
+    "note": "",
+    "sha256": "b8d6a637bb842166a3c604315bfc3a69baf074f76be51013f0d072c8b9ab2e79"
+  }
+]

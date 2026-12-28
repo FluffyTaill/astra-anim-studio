@@ -215,13 +215,13 @@ test("a face and an icon go in a block of the character's own pack, on its hub",
   // nothing chosen any more: the pack is back to what it was
   assert.equal(withBaseFx(t, [anim("plain")]), BASE);
   // no hub: nothing to hang them on
-  assert.equal(withBaseFx("[animpack]\nkind = \"vrm\"\n", anims), "");
+  assert.match(withBaseFx("[animpack]\nkind = \"vrm\"\n", anims), /\[effects\.as_studio_hub\]/);
 });
 
 test("a face with no icon still names a declared prop", () => {
   const t = internals.withBaseFx(BASE, [anim("smile", undefined, { expr: "happy" })]);
-  assert.match(table(t, "effects.as_fx_smile"), /prop = "as_fx_heart"/);
-  assert.match(t, /name = "as_fx_heart"\nfile = "builtin:nayu-anims\/heart.png"/);
+  assert.match(table(t, "effects.as_fx_smile"), /prop = "as_studio_prop_smile"/);
+  assert.match(t, /name = "as_studio_prop_smile"\nfile = "builtin:nayu-anims\/heart.png"/);
   assert.ok(!t.includes("[effects.as_fx_smile.emit]"));
 });
 
@@ -465,8 +465,8 @@ test("work by site and program, a nod when done; sleep: yawn in, stretch out, he
   assert.ok(t.includes('[[props]]\nname = "as_sleep_zzz"\nfile = "clips/props/fx/zzz.png"'));
   assert.ok(t.includes('[effects.as_sleep_zzz]\nkind = "emit"\nprop = "as_sleep_zzz"\npet_states = ["as_sleep"]'));
   assert.ok(t.includes('[effects.as_sleep_zzz.emit]\nbone = "head"') && t.includes('[effects.as_sleep_zzz.face]\npreset = "relaxed"'));
-  // no Z z z picture in her pack: no sleep
-  assert.equal(sleepToml(pack.replace("zzz.png", "z.png"), false).rows.length, 0);
+  // no native Z z z image: the bundled emitter is synthesized instead.
+  assert.match(sleepToml(pack.replace("zzz.png", "z.png"),false).rows.join("\n"), /file = "clips\/anim-studio-fx\/zzz.png"/);
   // night across midnight, and within one day
   assert.ok(nightNow({ from: 23, to: 6 }, 1) && nightNow({ from: 23, to: 6 }, 23) && !nightNow({ from: 23, to: 6 }, 12));
   assert.ok(nightNow({ from: 1, to: 5 }, 3) && !nightNow({ from: 1, to: 5 }, 6));

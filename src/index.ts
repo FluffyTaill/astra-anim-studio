@@ -24,6 +24,9 @@ import { FX_SPRITES } from "./fx_sprites";
 import STICKER_PS from "./sticker.ps1";
 import { unitypackageAnims, parseAnim, animToVrma, movedBones } from "./unityanim";
 import * as import_node_os from "node:os";
+import { createHash } from "node:crypto";
+import { STARTER_CATALOG, STARTER_ASSETS, STARTER_LICENSE } from "./starter";
+import { MOTION_SOURCES, motionSourceUrl } from "./motion_sources";
 // Quaternius' Universal Animation Library, Walk_Loop alone (CC0 1.0): the walk that works out of the box
 import WALK_GLB from "../assets/walk_ual.glb";
 // the holographic panels she works on (tools/gen_work_props.py)
@@ -271,6 +274,7 @@ function loadDb() {
   } catch {
     db = { version: 1, anims: [], reroll: [20, 35] };
   }
+  catalogMigrate(db);
   db.life = { ...LIFE_DEFAULTS, ...db.life };
   db.smoothDance = db.smoothDance !== false;
   db.beatSync = db.beatSync !== false;
@@ -280,6 +284,97 @@ function loadDb() {
   db.sleep = { ...SLEEP_DEFAULTS, ...db.sleep };
   db.outfit = { ...OUTFIT_DEFAULTS, ...db.outfit, time: { ...OUTFIT_DEFAULTS.time, ...db.outfit?.time }, weather: { ...OUTFIT_DEFAULTS.weather, ...db.outfit?.weather } };
   return db;
+}
+
+// Catalog metadata never changes animation behavior, files, order or active pack.
+const CATEGORIES = ["emotion","daily","pose","motion","dance","fun","misc"];
+const CATALOG_SORTS = ["recent","oldest","title","format","duration","favorites"];
+function guessCategory(a) {
+  const t=[a.title,a.source,a.id].join(" ").toLowerCase();
+  if (/dance|танец|танц|пляс/.test(t)||BANDS.some(b=>a.music?.[b]))return "dance";
+  if (/hello|greet|wave|cheer|laugh|smile|cry|angry|sad|heart|shy|clap|joy|yes|nod|привет|улыб|сердц|плач|груст|злост|сме[хё]|радост|кив|хлоп/.test(t))return "emotion";
+  if (/phone|smartphone|drink|consume|eat|snack|read|think|water|work|write|coffee|tea|телефон|пить|напит|перекус|чита|дума|работ|пиш|кофе|чай/.test(t))return "daily";
+  if (/zombie|fun|silly|зомби|забав|гримас/.test(t))return "fun";
+  if (/walk|run|jump|step|turn|twirl|spin|climb|ходь|бег|прыж|шаг|поворот|круж/.test(t))return "motion";
+  if (/pose|idle|rest|relax|sleep|sit|lay|fold|stretch|yawn|поз[аы]|отдых|сон|спит|сид|л[её]жа|потяг|зева|скрест/.test(t))return "pose";
+  return "misc";
+}
+function sanitizeCatalogView(v={}) {if(!v||typeof v!=="object")v={};return {sort:CATALOG_SORTS.includes(v.sort)?v.sort:"recent",grouped:v.grouped!==false};}
+function catalogMigrate(db) {
+  // Legacy mtime is best-effort; actual import timestamp for new entries.
+  const dates=new Map();
+  for(const a of db.anims){
+    if(!Number.isFinite(a.addedAt)){
+      const file=import_node_path.basename(String(a.file||""));
+      if(!dates.has(file)){let t=0;try{const stat=import_node_fs.statSync(import_node_path.join(ORIG,file));t=stat.isFile()?stat.mtimeMs:0;}catch{}dates.set(file,t);}
+      a.addedAt=dates.get(file);
+    }
+    if(!CATEGORIES.includes(a.category))a.category=guessCategory(a);
+    if(typeof a.favorite!=="boolean")a.favorite=false;
+  }
+  db.catalogView=sanitizeCatalogView(db.catalogView);
+}
+function catalogMeta(p={}) {
+  const db=loadDb(),a=db.anims.find(x=>x.id===p.id);if(!a)throw new Error("not found");
+  if("favorite" in p)a.favorite=!!p.favorite;
+  if("category" in p&&CATEGORIES.includes(p.category))a.category=p.category;
+  saveDb(db);return {id:a.id,category:a.category,favorite:a.favorite,addedAt:a.addedAt};
+}
+function catalogView(p={}) {const db=loadDb();db.catalogView=sanitizeCatalogView({...db.catalogView,...p});saveDb(db);return db.catalogView;}
+function importStarter(p={}) {
+  const requested=new Set(Array.isArray(p.ids)?p.ids.filter(id=>typeof id==="string"):[]);
+  if(!requested.size||[...requested].some(id=>!Object.hasOwn(STARTER_ASSETS,id)))throw new Error("unknown starter");
+  const db=loadDb(),added=[],existing=[],created=[],lang=p.lang==="ru"?"ru":"en";
+  import_node_fs.mkdirSync(ORIG,{recursive:true});
+  try {
+    for(const item of STARTER_CATALOG.filter(e=>requested.has(e.id))){
+      const asset=Buffer.from(STARTER_ASSETS[item.id]);
+      let duplicate=db.anims.find(a=>a.starterId===item.id);
+      if(!duplicate)duplicate=db.anims.find(a=>{
+        if(a.kind!=="vrma"||import_node_path.basename(String(a.file))!==a.file)return false;
+        try{const f=import_node_path.join(ORIG,a.file),stat=import_node_fs.statSync(f);return stat.isFile()&&stat.size===asset.length&&createHash("sha256").update(import_node_fs.readFileSync(f)).digest("hex")===item.sha256;}catch{return false;}
+      });
+      if(duplicate){duplicate.starterId=item.id;existing.push(duplicate.id);continue;}
+      if(createHash("sha256").update(asset).digest("hex")!==item.sha256)throw new Error("starter digest mismatch");
+      const base="starter_"+item.id;let id=uniqueId(db,base),n=2;
+      while(import_node_fs.existsSync(import_node_path.join(ORIG,id+".vrma"))||import_node_fs.existsSync(import_node_path.join(CLIPS,id+".vrma")))id=uniqueId(db,base+"_"+n++);
+      const file=id+".vrma",orig=import_node_path.join(ORIG,file),dst=import_node_path.join(CLIPS,file);
+      const anim={id,title:item[lang],file,kind:"vrma",duration:item.duration,enabled:true,speed:1,inplace:true,exprWeight:1,fingers:0,
+        idle:{on:false,weight:.15},music:{slow:false,mid:false,fast:false},starterId:item.id,category:item.category,favorite:false,addedAt:Date.now()};
+      import_node_fs.writeFileSync(orig,asset,{flag:"wx"});created.push(orig);
+      import_node_fs.writeFileSync(dst,gltfInPlace(asset).buf,{flag:"wx"});created.push(dst);
+      anim.clipFile=file;db.anims.push(anim);added.push(anim);
+    }
+    saveDb(db);
+  }catch(e){for(const f of created)try{import_node_fs.rmSync(f,{force:true});}catch{}throw e;}
+  return {added,existing};
+}
+function catalogState(db,characters) {
+  const active=characters.list.find(c=>c.active),have=new Set(),own=new Set(),sources=new Map();
+  let ownSource="",hasOwn=false;
+  if(active)try{
+    const c=readCharacter(active.id),base=packOf(c);
+    for(const p of [...new Set([base,...c.addons])]){
+      if(!p||!/^[\w.-]+$/.test(p)||p==="."||p==="..")continue;
+      try{
+        const text=import_node_fs.readFileSync(import_node_path.join(PACK_ROOT,"animpacks",p,"animpack.toml"),"utf8");
+        const isOwn=p===base&&!isStudioAddon(p);
+        if(isOwn){hasOwn=true;ownSource=p;}
+        for(const m of text.matchAll(/^\s*\[states\.([\w-]+)\]\s*(?:#.*)?$/gm)){
+          have.add(m[1]);if(!sources.has(m[1]))sources.set(m[1],p);
+          if(isOwn)own.add(m[1]);
+        }
+      }catch{}
+    }
+  }catch{}
+  const readiness=Object.fromEntries(db.anims.map(a=>{
+    const state="as_"+a.id,status=!active?"no_model":!a.enabled?"disabled":skipped(a,active.id)?"excluded":have.has(state)?"declared":!active.attached?"detached":"pending";
+    // Astra's native animation command resolves the current character's own
+    // pack, not add-on-only states. Keep declaration diagnostics separate.
+    const commandStatus=["no_model","disabled","excluded"].includes(status)?status:!active.attached?"detached":!hasOwn?"no_pack":!a.base?"needs_base":own.has(state)?"ready":"pending";
+    return [a.id,{state,status,source:sources.get(state)||"",commandStatus,ownSource:own.has(state)?ownSource:""}];
+  }));
+  return {starters:STARTER_CATALOG.map(e=>({...e,installed:db.anims.find(a=>a.starterId===e.id)?.id||""})),prefs:db.catalogView,character:active?.name||"",readiness,license:STARTER_LICENSE,sources:MOTION_SOURCES};
 }
 
 function saveDb(db) {
@@ -1132,8 +1227,9 @@ function importFile({ path, picks, inplace, title, times, expr, fingers }) {
       source: info.kind === "glb" ? a.name : undefined, duration: a.duration,
       inplace: inplace !== false, enabled: true, speed: 1, times: cleanTimes(times),
       expr: EXPRESSIONS.includes(expr) ? expr : undefined, exprWeight: 1, fingers: Math.max(0, Math.min(60, Number(fingers) || 0)),
-      idle: { on: false, weight: 0.15 }, music: { slow: false, mid: false, fast: false }
+      idle: { on: false, weight: 0.15 }, music: { slow: false, mid: false, fast: false }, addedAt: Date.now(), favorite: false
     };
+    anim.category = guessCategory(anim);
     writeClipFile(anim, i === 0 ? path : undefined);
     db.anims.push(anim);
     added.push(anim);
@@ -1543,21 +1639,71 @@ var FX_BEGIN = "# ── Anim Studio: faces and icons (written by the plugin, re
 var FX_END = "# ── end of Anim Studio ──";
 var FX_DIR = "clips/anim-studio-fx";
 
-// The effect [interactions.none] plays in a pack — "" when it has none. No text: the worn one's pack.
+// The default interaction plays an effect, not a body clip. Existing native
+// interaction transitions and the effect they name must remain intact. If a
+// local pack has no effect hub, create an inert studio-owned hub; never replace
+// a native effect clip (that would disable its petting/hearts behaviour).
+const AUTO_HUB = "as_studio_hub";
+const AUTO_HUB_MARK = "# anim-studio-owned interaction hub";
+function tableRegion(text, name) {
+  const heads=[...text.matchAll(new RegExp(`^[ \\t]*\\[${reEscape(name)}\\][ \\t]*(?:#[^\\r\\n]*)?$`,"gm"))];
+  if(heads.length>1)throw new Error(`Duplicate ${name} table; original pack not changed`);
+  if(!heads.length)return null;
+  const head=heads[0],from=head.index+head[0].length;
+  const next=text.slice(from).search(/^[ \t]*\[\[?[\w"'_-]/m);
+  return {from,until:next<0?text.length:from+next};
+}
+function interactionRoot(text) {
+  const region=tableRegion(text,"interactions");
+  return region?characterValue(text.slice(region.from,region.until),"default")||"none":"none";
+}
+function rootEffect(text) {
+  const name=interactionRoot(text);
+  const region=tableRegion(text,`interactions.${name}`);
+  if(!region)return "";
+  return characterValue(text.slice(region.from,region.until),"clip");
+}
 function fxHub(text = "") {
   if (!text) {
-    try {
-      const f = basePackFile();
-      text = f ? import_node_fs.readFileSync(f, "utf8") : "";
-    } catch {
-      text = "";
-    }
+    try { const f=basePackFile(); text=f?import_node_fs.readFileSync(f,"utf8"):""; } catch { text=""; }
   }
-  const at = text.search(/^\[interactions\.none\]/m);
-  if (at < 0) return "";
-  const rest = text.slice(at + 1);
-  const end = rest.search(/^\[/m);
-  return /^\s*clip\s*=\s*"([^"]+)"/m.exec(end < 0 ? rest : rest.slice(0, end))?.[1] || "";
+  if(!text)return "";
+  try{return rootEffect(text);}catch{return "";}
+}
+function isVrmPack(text) {
+  const r=tableRegion(text,"animpack");
+  return !!r&&characterValue(text.slice(r.from,r.until),"kind")==="vrm";
+}
+// Return graph plan without mutating anything. A missing native effect cannot
+// safely be invented; only absent roots and the studio's old/manual root are
+// eligible for synthesis. The actual pack is written after files are staged.
+function prepareFxHub(text, want) {
+  let t=text;
+  const nl=t.includes("\r\n")?"\r\n":"\n";
+  const root=interactionRoot(t),tableName=`interactions.${root}`,region=tableRegion(t,tableName);
+  const clip=rootEffect(t);
+  if(clip&&effectRegion(t,clip))return {text:t,hub:clip,rows:[]};
+  if(clip&&clip!==AUTO_HUB&&clip!=="as_hub")return {text:t,hub:"",rows:[],reason:`Missing native interaction effect: ${clip}`};
+  if((!want&&!clip)||!isVrmPack(t))return {text:t,hub:"",rows:[]};
+  if(!region&&root!=="none")return {text:t,hub:"",rows:[],reason:`Missing default interaction: ${root}`};
+  const hub=clip||AUTO_HUB,rows=[];
+  if(effectRegion(t,hub))throw new Error("Effect hub collision; original pack not changed");
+  if(region&&!clip){
+    const part=t.slice(region.from,region.until),empty=/^[ \t]*clip[ \t]*=[ \t]*(?:""|'')[ \t]*(?:#[^\r\n]*)?$/m.exec(part);
+    if(!empty&&/^[ \t]*clip[ \t]*=/m.test(part))return {text:t,hub:"",rows:[],reason:"Unrecognised interaction clip"};
+    // Reversible edit in the existing root only. Preserve all other fields,
+    // and all separate petting/drag/action interaction tables byte for byte.
+    if(empty){const line=empty[0].replace(/(?:""|'')/,tomlStr(hub));t=t.slice(0,region.from)+part.replace(empty[0],line)+t.slice(region.until);}
+    else{const boundary=part.startsWith("\r\n")?2:part.startsWith("\n")?1:0;const at=region.from+boundary;t=t.slice(0,at)+(boundary?"":nl)+`clip = ${tomlStr(hub)} ${AUTO_HUB_MARK}`+nl+t.slice(at);}
+  } else if(!region){
+    if(!tableRegion(t,"interactions"))rows.push("[interactions]",`default = ${tomlStr(root)}`,"");
+    rows.push(`[${tableName}]`,`clip = ${tomlStr(hub)}`,"");
+  }
+  rows.push("[[props]]",`name = ${tomlStr(hub+"_prop")}`,`file = ${tomlStr(`${FX_DIR}/zzz.png`)}`,"",`[effects.${hub}]`,'kind = "emit"',`prop = ${tomlStr(hub+"_prop")}`,"");
+  return {text:t,hub,rows};
+}
+function fxCanUse(text) {
+  try{return !!prepareFxHub(text,true).hub;}catch{return false;}
 }
 
 // the rows that give each animation its face and icon
@@ -1565,16 +1711,18 @@ function fxToml(anims, previewId = "") {
   const withFx = anims.filter((a) => FX_ICONS[a.fx] || fxFace(a));
   if (!withFx.length) return [];
   const L = [];
-  const props = new Set(withFx.map((a) => FX_ICONS[a.fx]?.prop).filter(Boolean));
-  if (withFx.some((a) => !FX_ICONS[a.fx])) props.add(FX_ICONS.hearts.prop); // a face alone still names a prop
-  for (const p of props) L.push("[[props]]", `name = ${tomlStr(fxPropName(p))}`, `file = ${tomlStr(p.startsWith("builtin:") ? p : `${FX_DIR}/${p}.png`)}`, "");
+  // Astra's effect instances can conflict when they point to the same prop.
+  // Each animation receives a distinct prop node; PNG bytes may be shared.
   for (const a of withFx) {
     const fx = FX_ICONS[a.fx];
     const name = `as_fx_${a.id}`;
+    const p=fx ? fx.prop : FX_ICONS.hearts.prop;
+    const prop=`as_studio_prop_${a.id}`;
+    L.push("[[props]]",`name = ${tomlStr(prop)}`,`file = ${tomlStr(p.startsWith("builtin:") ? p : `${FX_DIR}/${p}.png`)}`,"");
     // with no `emit` table nothing is thrown: the face alone
     // shown instead of the greeting (▶, a reaction, the time of day), it plays in `greet`
     const states = [`as_${a.id}`, ...(a.id === previewId ? ["greet"] : [])];
-    L.push(`[effects.${name}]`, 'kind = "emit"', `prop = ${tomlStr(fxPropName(fx ? fx.prop : FX_ICONS.hearts.prop))}`,
+    L.push(`[effects.${name}]`, 'kind = "emit"', `prop = ${tomlStr(prop)}`,
       `pet_states = [${states.map(tomlStr).join(", ")}]`, "fade_in = 0.3", "fade_out = 0.6");
     if (fx) {
       L.push(`[effects.${name}.emit]`, 'bone = "head"');
@@ -1615,29 +1763,45 @@ function baseToml(anims, text) {
 // A base pack's text with the studio's part as it should be: the old block cut out, "as_fx_…" names
 // dropped from the hub's `with`, then today's put back. Faces and icons need the hub; animations put
 // in the pack do not. "" when the pack can take nothing.
-function withBaseFx(text, anims, previewId = "", walkMade = {}, workKinds = [], sleepOn = false) {
+function withBaseFx(text, anims, previewId = "", walkMade = {}, workKinds = [], sleepOn = false, workAnimations = {}) {
   let t = text;
-  const b = t.indexOf(FX_BEGIN);
+  const b = t.indexOf(FX_BEGIN), end = t.indexOf(FX_END);
+  if ((b<0)!==(end<0) || b>=0 && (end<b || t.indexOf(FX_BEGIN,b+FX_BEGIN.length)>=0 || t.indexOf(FX_END,end+FX_END.length)>=0))
+    throw new Error("Anim Studio effect block is incomplete; original pack not changed");
   if (b >= 0) {
-    const e = t.indexOf(FX_END, b);
-    t = t.slice(0, b).replace(/\n+$/, "\n") + (e >= 0 ? t.slice(e + FX_END.length).replace(/^\n+/, "") : "");
+    t = t.slice(0, b).replace(/\n+$/, "\n") + t.slice(end + FX_END.length).replace(/^\n+/, "");
   }
-  const hub = fxHub(t);
-  const head = hub ? new RegExp(`^\\[effects\\.${reEscape(hub)}\\][ \\t]*$`, "m").exec(t) : null;
-  let fxRows = [];
-  // work's states and panels (read off the pack before its hubs change), shown through both hubs:
-  // the one for no reason and the one Astra's work plays
-  const job = head ? workToml(workKinds, t) : { names: [], rows: [] };
-  const nap = head && sleepOn ? sleepToml(t, job.rows.length > 0) : { names: [], rows: [] };
-  if (head) {
-    const names = anims.filter((a) => FX_ICONS[a.fx] || fxFace(a)).map((a) => `as_fx_${a.id}`);
-    t = withNames(t, hub, ["as_fx_", `${WORK_STATE}_`, "as_headphones", "as_sleep_"], [...names, ...job.names, ...nap.names]);
-    t = withNames(t, workHub(t), [`${WORK_STATE}_`], job.names);
-    fxRows = fxToml(anims, previewId);
+  const fxRows=fxToml(anims,previewId);
+  const want=fxRows.length>0 || !!sleepOn || !!workKinds.length;
+  // Clean an old studio-owned clip only when there is no feature requesting it;
+  // never remove a user's own explicitly set clip or a native interaction.
+  if(!want)t=t.replace(new RegExp(`^[ \\t]*clip[ \\t]*=[ \\t]*"${AUTO_HUB}"[ \\t]*${reEscape(AUTO_HUB_MARK)}[ \\t]*\\r?\\n?`,"m"),"");
+  const plan=prepareFxHub(t,want);
+  t=plan.text;
+  const hub=plan.hub;
+  // Work and sleep rows do not depend on whether the native pack already had
+  // an idle effect or a Zzz prop. Their generated states are in the BASE pack.
+  const imported=baseToml(anims,t);
+  const job=workToml(workKinds,`${t}\n${imported.join("\n")}`,workAnimations,!!hub);
+  const nap=sleepOn ? sleepToml(t,job.rows.length>0,!!hub,sleepStateFor(anims)) : {names:[], rows:[]};
+  const natives=anims.filter(a=>FX_ICONS[a.fx]||fxFace(a)).map(a=>`as_fx_${a.id}`);
+  if(!hub&&fxRows.length&&plan.reason)throw new Error(plan.reason+"; original pack not changed");
+  const names=[...natives,...job.names,...nap.names];
+  let generated=plan.rows.join("\n");
+  if(hub){
+    if(generated)generated=withNames(generated,hub,[],names);
+    else t=withNames(t,hub,["as_fx_",`${WORK_STATE}_`,"as_headphones","as_sleep_"],names);
+    const wh=workHub(t);
+    if(wh&&wh!==hub)t=withNames(t,wh,[`${WORK_STATE}_`],job.names);
   }
-  if (!head && b < 0 && !anims.some((a) => a.base) && !walkMade.walks?.length && !walkMade.peek) return "";
-  const rows = [...baseToml(anims, t), ...walkToml(walkMade, t), ...job.rows, ...nap.rows, ...fxRows];
-  if (rows.length) t = `${t.replace(/\n+$/, "\n")}\n${FX_BEGIN}\n${rows.join("\n")}\n${FX_END}\n`;
+  if(!hub&&b<0&&!anims.some(a=>a.base)&&!walkMade.walks?.length&&!walkMade.peek&&!nap.rows.length&&!job.rows.length)return "";
+  const rows=[...imported,...walkToml(walkMade,t),...job.rows,...nap.rows,...(hub?fxRows:[])];
+  if(generated)rows.unshift(generated);
+  // A user may have hand-edited an older generated effect outside its marker.
+  // Reject duplicate tables, rather than making the whole VRM pack invalid.
+  const seenEffects=new Set();for(const m of rows.join("\n").matchAll(/^\[effects\.([\w-]+)\][ \t]*$/gm)){const n=m[1];if(seenEffects.has(n)||effectRegion(t,n))throw new Error(`Effect already defined outside studio block: ${n}`);seenEffects.add(n);}
+  if(hub)for(const n of names)if(!seenEffects.has(n))throw new Error(`Missing studio effect definition: ${n}`);
+  if(rows.length)t=`${t.replace(/\n+$/,"\n")}\n${FX_BEGIN}\n${rows.join("\n")}\n${FX_END}\n`;
   return t;
 }
 
@@ -1670,11 +1834,40 @@ function repairRetired(root = PACK_ROOT) {
       }
       const backup = `${f}.before-anim-studio`;
       if (!import_node_fs.existsSync(backup)) import_node_fs.copyFileSync(f, backup);
-      import_node_fs.writeFileSync(f, next);
+      replacePackAtomic(f,next,text,false);
       fixed.push(id);
     } catch {} // a pack that cannot be read or written is left as it was
   }
   return fixed;
+}
+
+// Replacing a pack is atomic within the same folder. Keep both the original
+// first backup and last known previous text, and don't overwrite concurrent manual edits.
+function replacePackAtomic(file, next, expected, latest=true) {
+  if (import_node_fs.readFileSync(file,"utf8")!==expected)throw new Error("Pack changed while preparing update; retry Apply");
+  const backup=file+".before-anim-studio";
+  if(!import_node_fs.existsSync(backup))import_node_fs.copyFileSync(file,backup,import_node_fs.constants.COPYFILE_EXCL);
+  const temp=file+".anim-studio-"+globalThis.crypto.randomUUID()+".tmp";
+  try {
+    import_node_fs.writeFileSync(temp,next,{flag:"wx"});
+    if(import_node_fs.readFileSync(file,"utf8")!==expected)throw new Error("Pack changed while preparing update; retry Apply");
+    if(latest)import_node_fs.copyFileSync(file,file+".before-anim-studio-latest");
+    import_node_fs.renameSync(temp,file);
+  }finally{import_node_fs.rmSync(temp,{force:true});}
+}
+const fxWriteIssues=new Map();
+function fxDiagnostic(db) {
+  const f=basePackFile();if(!f)return {status:"no_pack",native:0,declared:0,requested:0,missing:[],issue:""};
+  try {
+    const text=import_node_fs.readFileSync(f,"utf8"),hub=fxHub(text),region=effectRegion(text,hub);
+    if(!hub||!region)return {status:fxCanUse(text)?"pending":"no_hub",native:0,declared:0,requested:0,missing:[],issue:fxWriteIssues.get(f)||""};
+    const withs=readWithArray(text.slice(region.from,region.until))?.names||[];
+    const native=withs.filter(n=>!n.startsWith("as_fx_")&&!n.startsWith("as_work_")&&!n.startsWith("as_sleep_")&&n!=="as_headphones");
+    const want=db.anims.filter(a=>a.enabled&&FX_ICONS[a.fx]&&!skipped(a,activeCharacter())).map(a=>"as_fx_"+a.id);
+    const missing=want.filter(n=>!withs.includes(n)||!effectRegion(text,n));
+    const issue=fxWriteIssues.get(f)||"";
+    return {status:issue?"blocked":missing.length?"pending":"declared",native:native.length,declared:want.length-missing.length,requested:want.length,missing,issue};
+  }catch(e){return {status:"blocked",native:0,declared:0,requested:0,missing:[],issue:String(e.message||e)};}
 }
 
 // Write the block into the own pack of every character wearing the studio (a pack two of them share
@@ -1700,7 +1893,7 @@ function writeBaseFx(db, previewId) {
     try {
       const text = import_node_fs.readFileSync(f, "utf8");
       const mine = anims.filter((a) => !who.every((id) => skipped(a, id)));
-      const next = unretire(smoothDanceText(withBaseFx(text, mine, previewId, walkMade, workKinds, db.sleep.on) || text, db.smoothDance !== false,
+      const next = unretire(smoothDanceText(withBaseFx(text, mine, previewId, walkMade, workKinds, db.sleep.on,db.work.animations) || text, db.smoothDance !== false,
         danceReroll(db, mine.filter((a) => atTime(a, currentPeriod())))));
       const root = import_node_path.dirname(f);
       // her clips first, so the pack never names a file that is not there yet
@@ -1713,23 +1906,26 @@ function writeBaseFx(db, previewId) {
         const d = import_node_fs.existsSync(dst) ? import_node_fs.statSync(dst) : null;
         if (!d || d.size !== s.size || d.mtimeMs < s.mtimeMs) import_node_fs.copyFileSync(src, dst);
       }
-      if (next !== text) {
-        const backup = `${f}.before-anim-studio`; // not *.toml: nothing should take it for a pack
-        if (!import_node_fs.existsSync(backup)) import_node_fs.copyFileSync(f, backup);
-        const dir = import_node_path.join(root, ...FX_DIR.split("/"));
-        const used = [...next.matchAll(new RegExp(`^file = "${reEscape(FX_DIR)}/(\\w+)\\.png"`, "gm"))].map((m) => m[1]);
-        if (used.length) import_node_fs.mkdirSync(dir, { recursive: true });
-        for (const n of used) {
-          const png = import_node_path.join(dir, `${n}.png`);
-          if (!import_node_fs.existsSync(png)) import_node_fs.writeFileSync(png, Buffer.from(FX_SPRITES[n], "base64"));
+      // Repair missing studio sprite files even when the TOML was already
+      // up-to-date (e.g. folders were moved or restored from an old backup).
+      const dir = import_node_path.join(root, ...FX_DIR.split("/"));
+      const used = [...next.matchAll(new RegExp(`^file = "${reEscape(FX_DIR)}/(\\w+)\\.png"`, "gm"))].map((m) => m[1]);
+      if (used.length) import_node_fs.mkdirSync(dir, { recursive: true });
+      for (const n of used) {
+        const png = import_node_path.join(dir, `${n}.png`);
+        if (!import_node_fs.existsSync(png)) {
+          if(!FX_SPRITES[n])throw new Error(`Unknown studio sprite: ${n}`);
+          import_node_fs.writeFileSync(png, Buffer.from(FX_SPRITES[n], "base64"));
         }
-        import_node_fs.writeFileSync(f, next);
       }
+      if (next !== text) replacePackAtomic(f,next,text);
+      fxWriteIssues.delete(f);
       // clips of animations no longer in the pack go (only from the studio's own folder)
       if (import_node_fs.existsSync(clipDir)) {
         for (const n of import_node_fs.readdirSync(clipDir)) if (!want.has(n)) import_node_fs.rmSync(import_node_path.join(clipDir, n), { force: true });
       }
-    } catch {
+    } catch (e) {
+      fxWriteIssues.set(f,String(e.message||e));
       // the pack stays as it was: these are not worth breaking her own pack for
     }
   }
@@ -1768,15 +1964,24 @@ function timeMatters(db, from, to) {
 // first use: nobody wears the studio yet — attach it to the character worn now
 function ensureAttached(db) {
   const chars = listCharacters();
-  if (db.anims.length && !chars.list.some((c) => c.attached) && chars.list.some((c) => c.active)) setAttached(chars.active, true);
+  if ((db.anims.length || db.sleep?.on) && !chars.list.some((c) => c.attached) && chars.list.some((c) => c.active)) setAttached(chars.active, true);
 }
 
 // ── characters ──────────────────────────────────────────────────────────────
 
+// TOML basic strings can contain escaped backslashes; literal strings are also valid.
+function characterValue(text, key) {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const m = new RegExp(String.raw`^\s*${escaped}\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*')`, "m").exec(text);
+  if (!m) return "";
+  if (m[1][0] === "'") return m[1].slice(1, -1);
+  try { return JSON.parse(m[1]); } catch { return m[1].slice(1, -1); }
+}
+
 function activeCharacter() {
   try {
     const t = import_node_fs.readFileSync(import_node_path.join(PACK_ROOT, "companion.toml"), "utf8");
-    return /^\s*character\s*=\s*"([^"]*)"/m.exec(t)?.[1] || "";
+    return characterValue(t, "character");
   } catch {
     return "";
   }
@@ -1785,7 +1990,7 @@ function activeCharacter() {
 function readCharacter(id) {
   const file = import_node_path.join(PACK_ROOT, "characters", id, "character.toml");
   const text = import_node_fs.readFileSync(file, "utf8");
-  const get = (k) => new RegExp(`^\\s*${k}\\s*=\\s*"([^"]*)"`, "m").exec(text)?.[1] || "";
+  const get = (k) => characterValue(text, k);
   const addonsLine = /^\s*addons\s*=\s*\[([^\]]*)\]/m.exec(text);
   const addons = addonsLine ? [...addonsLine[1].matchAll(/"([^"]*)"/g)].map((m) => m[1]) : [];
   return { id, file, text, name: get("name") || id, kind: get("kind"), animpack: get("animpack"), model: get("model"), addons };
@@ -2121,7 +2326,7 @@ var pick = (a) => a[Math.floor(Math.random() * a.length)];
 var minutes = (lo, hi) => (lo + Math.random() * (hi - lo)) * 60000;
 
 async function lifeReact(ctx, cfg, phrase, state) {
-  if (posing()) return;  // she is posing for stickers
+  if (posing()||workLockActive()) return;  // a task owns the avatar
   const words = LIFE_PHRASES[ctx.language === "ru" ? "ru" : "en"];
   if (phrase && cfg.voice) await ctx.fireTrigger("anim_say", { text: pick(words[phrase]) }).catch(() => {});
   // in work mode she sits and types — standing up for a stretch would break that
@@ -2532,7 +2737,7 @@ async function walkTick(ctx) {
   const [lo, hi] = w.every;
   if (!walk.next) walk.next = now + minutes(lo, hi);
   if (now < walk.next) return;
-  if (GAMES.has(activity.proc) || (import_node_fs.existsSync(WORK_FLAG) && activity.idleSec < 30)) return;
+  if (workLockActive() || GAMES.has(activity.proc) || (import_node_fs.existsSync(WORK_FLAG) && activity.idleSec < 30)) return;
   if (!standing()) return;
   walk.next = now + minutes(lo, hi);
   const canWalk = walkStyles(db).length > 0, canPeek = !!walkSource(db, w.peek);
@@ -2552,7 +2757,7 @@ async function walkTick(ctx) {
 // she has one. When the work is done she nods (her pack's `yes`); when a tool failed, she shrugs.
 var WORK_KINDS = ["browser", "files", "app", "music", "video", "code"];
 var WORK_GLB = { browser: WORK_BROWSER_GLB, files: WORK_FILES_GLB, app: WORK_APP_GLB, music: WORK_MUSIC_GLB, video: WORK_VIDEO_GLB, code: WORK_CODE_GLB };
-var WORK_DEFAULTS = { on: true, kinds: Object.fromEntries(WORK_KINDS.map((k) => [k, true])) };
+var WORK_DEFAULTS = { on: true, kinds: Object.fromEntries(WORK_KINDS.map((k) => [k, true])), animations: {} };
 var WORK_STATE = "as_work";
 var workState = (kind) => `${WORK_STATE}_${kind}`;
 var workFile = (kind) => `work_${kind}.glb`;
@@ -2581,11 +2786,12 @@ var WORK_FILES = [
 ];
 function workKindOf(tool, args = "") {
   const t = String(tool).toLowerCase(), a = String(args).toLowerCase();
+  if(/(?:^|[_.:/-])(?:code|coding|git|github|gitlab|repo|repository|terminal|shell|exec|script)(?:$|[_.:/-])/.test(t))return "code";
   const kind = WORK_MATCH.find(([, re]) => re.test(t))?.[0] || "";
   const by = (list) => list.find(([, re]) => re.test(a))?.[0];
   if (kind === "browser" || kind === "music") return (/https?:|www\./.test(a) && by(WORK_SITES)) || kind;
   if (kind === "app" && /launch|application|open_app|program/.test(t)) return by(WORK_PROGRAMS) || kind;
-  if (kind === "files" && /open_file/.test(t)) return by(WORK_FILES) || kind;
+  if (kind === "files") return by(WORK_FILES) || kind;
   return kind;
 }
 // Which key each hand reaches, and where the hands rest ([left, right]). The panels are drawn
@@ -2600,7 +2806,8 @@ var WORK_HANDS = {
 };
 
 function cleanWork(w = {}) {
-  return { ...WORK_DEFAULTS, ...w, kinds: { ...WORK_DEFAULTS.kinds, ...w.kinds } };
+  const animations={};for(const k of ["default",...WORK_KINDS])if(typeof w.animations?.[k]==="string"&&/^[\w-]{1,80}$/.test(w.animations[k]))animations[k]=w.animations[k];
+  return { ...WORK_DEFAULTS, ...w, kinds: { ...WORK_DEFAULTS.kinds, ...w.kinds }, animations };
 }
 
 // the panels the pack is given; written beside the studio's clips, copied into her pack with them
@@ -2632,47 +2839,126 @@ function idleClipOf(text) {
 
 // the effect her pack shows while Astra works (`[interactions.none]` → on action_start → its clip)
 function workHub(text) {
-  const none = /^\[interactions\.none\][ \t]*$/m.exec(text);
-  if (!none) return "";
-  let to = "";
-  for (const m of text.matchAll(/^\[\[interactions\.none\.transitions\]\][ \t]*\r?\n((?:(?!\[).*\r?\n?)*)/gm)) {
-    if (/^\s*on\s*=\s*"action_start"/m.test(m[1])) to = /^\s*to\s*=\s*"([^"]+)"/m.exec(m[1])?.[1] || "";
+  const root=interactionRoot(text);
+  const re=new RegExp(`^[ \\t]*\\[\\[interactions\\.${reEscape(root)}\\.transitions\\]\\][ \\t]*(?:#[^\\r\\n]*)?\\r?\\n((?:(?![ \\t]*\\[).*\\r?\\n?)*)`,"gm");
+  // Check each transition without rewriting the native interaction table.
+  for(const m of text.matchAll(re))if(characterValue(m[1],"on")==="action_start"){
+    const to=characterValue(m[1],"to"),r=tableRegion(text,`interactions.${to}`);
+    if(r)return characterValue(text.slice(r.from,r.until),"clip");
   }
-  return to ? /^\s*clip\s*=\s*"([^"]+)"/m.exec(tomlTable(text, `interactions.${to}`))?.[1] || "" : "";
+  return "";
 }
 
 // The effect names in an effect's `with` that start with one of `ours`, replaced by `names`.
+// Parse only a local effect's with array. Do not guess on unfamiliar TOML;
+// a duplicate/malformed key aborts the pack write rather than hiding native hearts.
+function readWithArray(table) {
+  const entries=[...table.matchAll(/^[ \t]*with[ \t]*=[ \t]*/gm)];
+  if (!entries.length)return null;
+  if (entries.length!==1)throw new Error("Duplicate effect with array");
+  const m=entries[0],start=m.index+m[0].length;
+  if(table[start]!=="[")throw new Error("Unsupported effect with value");
+  let i=start+1, needValue=true, names=[],comments=[];
+  const white=()=>{while(i<table.length){if(/\s/.test(table[i])){i++;continue;}if(table[i]==="#"){const n=table.indexOf("\n",i);comments.push(table.slice(i,n<0?table.length:n).replace(/\r$/,""));i=n<0?table.length:n+1;continue;}break;}};
+  while(i<table.length){
+    white();
+    if(table[i]==="]"){return {start,end:i+1,names,comments,m};}
+    if(!needValue || !["\"","'"].includes(table[i]))throw new Error("Unsupported effect with array");
+    const q=table[i++],from=i-1;
+    while(i<table.length && table[i]!==q){
+      if(table[i]==="\n"||table[i]==="\r")throw new Error("Unsupported multiline effect name");
+      if(q==="\""&&table[i]==="\\")i++;
+      i++;
+    }
+    if(table[i]!==q)throw new Error("Unclosed effect name");
+    const token=table.slice(from,++i);
+    try { names.push(q==="'"?token.slice(1,-1):JSON.parse(token)); } catch { throw new Error("Unsupported quoted effect name"); }
+    white();
+    if(table[i]===","){i++;needValue=true;continue;}
+    needValue=false;
+    if(table[i]!=="]")throw new Error("Malformed effect with array");
+  }
+  throw new Error("Unclosed effect with array");
+}
+function effectRegion(t,effect) {
+  const head=effect?new RegExp(`^[ \\t]*\\[effects\\.${reEscape(effect)}\\][ \\t]*(?:#[^\\r\\n]*)?$`,"m").exec(t):null;
+  if(!head)return null;
+  const from=head.index+head[0].length,next=t.slice(from).search(/^[ \t]*\[\[?[\w"'_-]/m);
+  return {from,until:next<0?t.length:from+next};
+}
 function withNames(t, effect, ours, names) {
-  const head = effect ? new RegExp(`^\\[effects\\.${reEscape(effect)}\\][ \\t]*$`, "m").exec(t) : null;
-  if (!head) return t;
-  const from = head.index + head[0].length;
-  const next = t.slice(from).search(/^\[/m);
-  const until = next < 0 ? t.length : from + next;
-  let table = t.slice(from, until);
-  const w = /^with\s*=\s*\[([^\]\n]*)\][ \t]*$/m.exec(table);
-  const kept = w ? [...w[1].matchAll(/"([^"]*)"/g)].map((m) => m[1]).filter((n) => !ours.some((p) => n.startsWith(p))) : [];
-  const all = [...kept, ...names];
-  const line = all.length ? `with = [${all.map(tomlStr).join(", ")}]` : "";
-  if (w) table = line ? table.replace(w[0], line) : table.replace(new RegExp(`${reEscape(w[0])}\\r?\\n?`), "");
-  else if (line) table = `\n${line}${table}`;
-  return t.slice(0, from) + table + t.slice(until);
+  const r=effectRegion(t,effect);if(!r)return t;
+  let table=t.slice(r.from,r.until);
+  const w=readWithArray(table), kept=(w?.names||[]).filter(n=>!ours.some(p=>n.startsWith(p)));
+  const all=[...kept,...new Set(names.filter(n=>!kept.includes(n)))];
+  if(w&&w.names.length===all.length&&w.names.every((n,i)=>n===all[i]))return t;
+  const nl=t.includes("\r\n")?"\r\n":"\n";
+  if(w){
+    // Keep untouched native names, trailing comments, and comments from within
+    // a multiline array. Rewrite only the array, not the other effect fields.
+    const arr=`[${all.map(tomlStr).join(", ")}]`;
+    const after=table.slice(w.end);
+    const tailEnd=after.indexOf("\n");
+    const eol=tailEnd<0?after.length:tailEnd+1;
+    table=table.slice(0,w.start)+arr+after.slice(0,eol)+(w.comments.length?(tailEnd<0?nl:"")+w.comments.map(c=>c+nl).join(""):"")+after.slice(eol);
+  }else if(all.length){
+    const boundary=table.startsWith("\r\n")?2:table.startsWith("\n")?1:0;
+    table=table.slice(0,boundary)+(boundary? "":nl)+`with = [${all.map(tomlStr).join(", ")}]`+nl+table.slice(boundary);
+  }
+  return t.slice(0,r.from)+table+t.slice(r.until);
 }
 
+// Resolve the configured own-pack state to its actual clip (including first
+// variants). Never trust an add-on-only state or synthesize a missing asset.
+function workClipAvailable(text,clip,packDir) {
+  if(!clip)return false;
+  const blocks=[...text.matchAll(/^[ \t]*\[\[clips\]\][ \t]*(?:#[^\r\n]*)?$/gm)];
+  for(const m of blocks){const from=m.index+m[0].length,next=text.slice(from).search(/^[ \t]*\[\[?[\w"'_-]/m),part=text.slice(from,next<0?text.length:from+next);
+    if(characterValue(part,"name")!==clip)continue;
+    const file=characterValue(part,"file");if(!file)return false;
+    if(file.startsWith("builtin:"))return true;
+    if(!packDir)return true; // newly generated base clips have not been staged yet
+    try{return import_node_fs.statSync(import_node_path.resolve(packDir,file)).isFile();}catch{return false;}
+  }
+  return false;
+}
+function workSourceClip(text,state,packDir) {
+  if(!state||!tableRegion(text,`states.${state}`))return "";
+  const direct=stateClipOf(text,state);
+  if(direct)return workClipAvailable(text,direct,packDir)?direct:"";
+  const re=new RegExp(`^[ \t]*\\[\\[states\\.${reEscape(state)}\\.variants\\]\\][ \t]*(?:#[^\r\n]*)?$`,"m"),m=re.exec(text);
+  if(!m)return "";
+  const from=m.index+m[0].length,next=text.slice(from).search(/^[ \t]*\[\[?[\w"'_-]/m);
+  const clip=characterValue(text.slice(from,next<0?text.length:from+next),"clip");
+  return workClipAvailable(text,clip,packDir)?clip:"";
+}
+const TRAD_WORK={default:["dance_work","work","typing","type"],browser:["work_browser","browser","browse"],files:["work_files","files","read","reading"],app:["work_app","app"],music:["work_music","music"],video:["work_video","video"],code:["work_code","code","coding","typing"]};
+function workBody(kind,text,animations={},packDir) {
+  const key=kind||"default",requested=animations[key]||animations.default||"";
+  const c=workSourceClip(text,requested,packDir);
+  if(c&&!requested.startsWith(WORK_STATE))return {state:requested,clip:c,requested,source:"custom",requestedMissing:false};
+  for(const n of [...(TRAD_WORK[key]||[]),...TRAD_WORK.default]){
+    const clip=workSourceClip(text,n,packDir);if(clip)return {state:n,clip,requested,source:"native",requestedMissing:!!requested};
+  }
+  return {state:"idle",clip:idleClipOf(text),requested,source:"idle",requestedMissing:!!requested};
+}
 // The names of the effects the work rows add (for the hubs' `with`), and the rows.
-function workToml(kinds, text) {
+function workToml(kinds, text, animations = {}, panels = true) {
   const L = [], names = [];
   const idle = idleClipOf(text);
-  if (!kinds.length || !idle || !workHub(text)) return { names, rows: L };
+  if (!kinds.length || !idle) return { names, rows: L };
   const has = (st) => new RegExp(`^\\[states\\.${st}\\]`, "m").test(text);
   // her keyboard, for work no panel is for — a copy of her own effect, shown in `as_work`
   const hub = workHub(text);
   let keys = "";
-  if (/^kind\s*=\s*"contacts"/m.test(tomlTable(text, `effects.${hub}`))) {
+  if (panels && hub && effectRegion(text,hub) && /^kind\s*=\s*"contacts"/m.test(tomlTable(text, `effects.${hub}`))) {
     const parts = [...text.matchAll(new RegExp(`^\\[effects\\.${reEscape(hub)}(\\.[\\w"]+)?\\][ \\t]*$`, "gm"))];
     keys = parts.map((m) => tomlTable(text, m[0].slice(1, m[0].indexOf("]")))).join("\n")
       .replace(new RegExp(`^\\[effects\\.${reEscape(hub)}`, "gm"), `[effects.${WORK_STATE}_keys`)
       .replace(/^pet_states\s*=.*$/m, `pet_states = ["${WORK_STATE}"]`)
-      .replace(/^with\s*=.*\r?\n?/m, "");
+      ;
+    const keyRegion=effectRegion(keys,`${WORK_STATE}_keys`);
+    if(keyRegion){const part=keys.slice(keyRegion.from,keyRegion.until),w=readWithArray(part);if(w)keys=keys.slice(0,keyRegion.from)+part.slice(0,w.m.index)+part.slice(w.end)+keys.slice(keyRegion.until);}
     if (!/^pet_states/m.test(keys)) keys = keys.replace(/^(kind\s*=.*)$/m, `$1\npet_states = ["${WORK_STATE}"]`);
     // a prop of its own from the same file: two effects on one prop take the engine down
     const prop = /^prop\s*=\s*"([^"]+)"/m.exec(keys)?.[1];
@@ -2686,7 +2972,9 @@ function workToml(kinds, text) {
   // done: a nod when her pack has one (a failed tool turns it into a shrug — the plugin cues that)
   const done = has("yes") ? "yes" : "idle";
   for (const st of states) {
-    L.push(`[states.${st}]`, `clip = ${tomlStr(idle)}`, "loop = true",
+    if(has(st))throw new Error(`Work state ${st} already exists outside studio block; no native state overwritten`);
+    const kind=st===WORK_STATE?"default":st.slice(WORK_STATE.length+1);
+    L.push(`[states.${st}]`, `clip = ${tomlStr(workBody(kind,text,animations).clip)}`, "loop = true",
       `[[states.${st}.transitions]]`, 'on = "action_end"', `to = "${done}"`,
       `[[states.${st}.transitions]]`, 'on = "idle_timeout"', 'to = "idle"');
     if (has("drag")) L.push(`[[states.${st}.transitions]]`, 'on = "dragged"', 'to = "drag"');
@@ -2694,9 +2982,12 @@ function workToml(kinds, text) {
   }
   // in from standing, a dance or listening to music
   const from = ["idle", "dance_slow", "dance_mid", "dance_fast", "dance_linger", "listen_slow", "listen_mid", "listen_fast", "greet"].filter(has);
-  for (const st of from) L.push(`[[states.${st}.transitions]]`, 'on = "action_start"', `to = "${WORK_STATE}"`);
+  for (const st of from) {
+    const rx=new RegExp(`^[ \\t]*\\[\\[states\\.${reEscape(st)}\\.transitions\\]\\][ \\t]*(?:#[^\\r\\n]*)?\\r?\\n((?:(?![ \\t]*\\[).*\\r?\\n?)*)`,"gm");
+    if(![...text.matchAll(rx)].some(m=>characterValue(m[1],"on")==="action_start"))L.push(`[[states.${st}.transitions]]`, 'on = "action_start"', `to = "${WORK_STATE}"`);
+  }
   L.push("");
-  for (const k of kinds) {
+  for (const k of panels?kinds:[]) {
     const h = WORK_HANDS[k], fx = `${WORK_STATE}_${k}`;
     names.push(fx);
     L.push("[[props]]", `name = ${tomlStr(fx)}`, `file = ${tomlStr(`${BASE_DIR}/${workFile(k)}`)}`, "",
@@ -2737,7 +3028,7 @@ function playableNow(db, state) {
 async function mouseTick(ctx) {
   if (posing()) return;  // she is posing for stickers
   const db = loadDb(), m = db.mouse;
-  if (!m.on || walk.busy || avatarBusy || dozing.on || GAMES.has(activity.proc)) return;
+  if (!m.on || walk.busy || avatarBusy || dozing.on || workLockActive() || GAMES.has(activity.proc)) return;
   const now = Date.now();
   // over her window for most of the 2 s: count it up; a shake is a long path that turns back often
   mouse.nearSec = activity.over >= 16 ? mouse.nearSec + 2 : 0;
@@ -2760,7 +3051,16 @@ async function mouseTick(ctx) {
 // way out when her pack has them. Music does not wake her; Astra's work and any input do.
 var SLEEP_DEFAULTS = { on: true, from: 23, to: 6, after: 5 };
 var SLEEP_STATE = "as_sleep";
-var dozing = { on: false };
+// Importing an animation named Sleep also creates as_sleep; use a distinct
+// auto-sleep state in that case so the add-on cannot override it. Preserve
+// the widely used as_sleep state name in normal packs (Companion Life).
+function sleepStateFor(anims) {
+  const ids=new Set(anims.map(a=>`as_${a.id}`));
+  if(!ids.has(SLEEP_STATE))return SLEEP_STATE;
+  let state="as_animstudio_auto_sleep";while(ids.has(state))state+="_auto";
+  return state;
+}
+var dozing = { on: false, manualUntil: 0 };
 
 // the clip a state of her pack plays first ("" when she has no such state)
 function stateClipOf(text, st) {
@@ -2780,29 +3080,62 @@ function zzzEffectOf(text) {
   return null;
 }
 
-function sleepToml(text, working) {
-  const idle = idleClipOf(text);
-  const z = zzzEffectOf(text);
-  if (!idle || !z || !fxHub(text)) return { names: [], rows: [] };
-  const has = (st) => new RegExp(`^\\[states\\.${st}\\]`, "m").test(text);
-  const yawn = stateClipOf(text, "yawn"), stretch = stateClipOf(text, "stretch");
-  const L = [`[states.${SLEEP_STATE}]`, "[[states.as_sleep.variants]]", `clip = ${tomlStr(idle)}`];
-  if (yawn) L.push(`start = ${tomlStr(yawn)}`);
-  if (stretch) L.push(`end = ${tomlStr(stretch)}`);
-  if (has("drag")) L.push("[[states.as_sleep.transitions]]", 'on = "dragged"', 'to = "drag"');
-  if (working) L.push("[[states.as_sleep.transitions]]", 'on = "action_start"', `to = "${WORK_STATE}"`);
+function sleepToml(text, working, withFx = true, sleepState=SLEEP_STATE) {
+  const idle=idleClipOf(text);
+  if(!idle)return {names:[],rows:[]};
+  const has=st=>new RegExp(`^\\[states\\.${st}\\]`,"m").test(text);
+  // Do not overwrite a manually installed state with the same ID.
+  if(has(sleepState))return {names:[],rows:[]};
+  const yawn=stateClipOf(text,"yawn"),stretch=stateClipOf(text,"stretch");
+  const L=[`[states.${sleepState}]`,`[[states.${sleepState}.variants]]`,`clip = ${tomlStr(idle)}`];
+  if(yawn)L.push(`start = ${tomlStr(yawn)}`);
+  if(stretch)L.push(`end = ${tomlStr(stretch)}`);
+  L.push("loop = true");
+  if(has("drag"))L.push(`[[states.${sleepState}.transitions]]`,'on = "dragged"','to = "drag"');
+  if(working)L.push(`[[states.${sleepState}.transitions]]`,'on = "action_start"',`to = "${WORK_STATE}"`);
   L.push("");
-  // the Z z z and closed eyes, shown only while she sleeps
-  const parts = [...text.matchAll(new RegExp(`^\\[effects\\.${reEscape(z.fx)}(\\.[\\w"]+)?\\][ \\t]*$`, "gm"))].filter((m) => !m[0].includes(".face]"));
-  let fx = parts.map((m) => tomlTable(text, m[0].slice(1, m[0].indexOf("]")))).join("\n")
-    .replace(new RegExp(`^\\[effects\\.${reEscape(z.fx)}`, "gm"), "[effects.as_sleep_zzz")
-    .replace(/^pet_states\s*=.*$/m, `pet_states = ["${SLEEP_STATE}"]`)
-    .replace(/^prop\s*=.*$/m, 'prop = "as_sleep_zzz"')
-    .replace(/^with\s*=.*\r?\n?/m, "");
-  if (!/^pet_states/m.test(fx)) fx = fx.replace(/^(kind\s*=.*)$/m, `$1\npet_states = ["${SLEEP_STATE}"]`);
-  L.push("[[props]]", 'name = "as_sleep_zzz"', `file = ${tomlStr(z.file)}`, "", fx.replace(/\s+$/, ""),
-    "[effects.as_sleep_zzz.face]", 'preset = "relaxed"', "weight = 1.0", "");
-  return { names: ["as_sleep_zzz"], rows: L };
+  if(!withFx)return {names:[],rows:L};
+  // A 3D pack need not ship a sleeping icon. Use our own licensed PNG and
+  // emitter by default. If it has a native Zzz emitter, reuse only its emitter
+  // data and image; do not inherit its `with` graph or replace native effects.
+  const z=zzzEffectOf(text);
+  const nativeEmit=z&&tomlTable(text,`effects.${z.fx}.emit`);
+  const useNative=!!nativeEmit;
+  L.push("[[props]]",'name = "as_sleep_zzz"',`file = ${tomlStr(useNative?z.file:`${FX_DIR}/zzz.png`)}`,"",
+    "[effects.as_sleep_zzz]",'kind = "emit"','prop = "as_sleep_zzz"',`pet_states = [${tomlStr(sleepState)}]`,"fade_in = 0.3","fade_out = 0.6");
+  if(useNative)L.push(nativeEmit.replace(new RegExp(`^\\[effects\\.${reEscape(z.fx)}\\.emit\\]`,"m"),"[effects.as_sleep_zzz.emit]").trimEnd());
+  else{L.push("[effects.as_sleep_zzz.emit]",'bone = "head"');for(const [k,v] of Object.entries(FX_ICONS.zzz.emit))L.push(`${k} = ${tomlVal(v,k)}`);}
+  L.push("[effects.as_sleep_zzz.face]",'preset = "relaxed"',"weight = 1.0","");
+  return {names:["as_sleep_zzz"],rows:L};
+}
+
+function currentFxAvailability() {
+  const f=basePackFile();if(!f)return "";
+  try {const t=import_node_fs.readFileSync(f,"utf8");return fxCanUse(t)?fxHub(t)||AUTO_HUB:"";}catch{return "";}
+}
+function sleepDiagnostic(db,ctx) {
+  const f=basePackFile();if(!f)return {status:"no_pack"};
+  try {
+    const t=import_node_fs.readFileSync(f,"utf8");
+    if(fxWriteIssues.has(f))return {status:"blocked",issue:fxWriteIssues.get(f)};
+    if(!idleClipOf(t))return {status:"no_idle"};
+    if(!db.sleep?.on)return {status:"off"};
+    const sleepState=sleepStateFor(db.anims.filter(a=>a.enabled&&!skipped(a,activeCharacter())));
+    // Use the declared automatic-sleep effect target when multiple characters
+    // share a pack and their own import lists differ.
+    const target=/^pet_states\s*=\s*\["(as_(?:sleep|animstudio_auto_sleep(?:_auto)*))"\]/m.exec(tomlTable(t,"effects.as_sleep_zzz"))?.[1]||sleepState;
+    if(!tableRegion(t,`states.${target}`))return {status:"pending"};
+    if(!commandsStatus(ctx).anim_play.listening)return {status:"no_command"};
+    return {status:"ready",state:target};
+  }catch(e){return {status:"blocked",issue:String(e.message||e)};}
+}
+async function cueSleep(ctx,manual=false) {
+  const db=loadDb(),check=sleepDiagnostic(db,ctx);
+  if(check.status!=="ready")throw new Error(`Sleep unavailable: ${check.status}; enable sleep, Apply and create animation commands if necessary. ${check.issue||""}`);
+  if(posing()||walk.busy||avatarBusy||GAMES.has(activity.proc)||avatarState().state.startsWith(WORK_STATE))throw new Error("Avatar is busy");
+  await ctx.fireTrigger("anim_play",{state:check.state});
+  dozing={on:true,manualUntil:manual?Date.now()+6500:0};
+  return true;
 }
 
 function nightNow(s, h = new Date().getHours()) {
@@ -2810,10 +3143,10 @@ function nightNow(s, h = new Date().getHours()) {
 }
 
 async function sleepTick(ctx) {
-  if (posing()) return;  // she is posing for stickers
+  if (posing()||workLockActive()) return;  // she is posing for stickers
   const db = loadDb(), s = db.sleep;
   if (dozing.on) {
-    if (activity.idleSec >= 3) return;
+    if (activity.idleSec >= 3 || Date.now()<dozing.manualUntil) return;
     // something was touched: she wakes (unless Astra's work already took her)
     dozing.on = false;
     if (avatarState().state.startsWith(WORK_STATE)) return;
@@ -2822,56 +3155,127 @@ async function sleepTick(ctx) {
   }
   if (!s.on || !nightNow(s) || walk.busy || avatarBusy || activity.idleSec < s.after * 60) return;
   if (GAMES.has(activity.proc) || !standing()) return;
-  dozing.on = true;
-  await ctx.fireTrigger("anim_play", { state: SLEEP_STATE }).catch(() => {});
+  if(sleepDiagnostic(db,ctx).status!=="ready")return;
+  await cueSleep(ctx).catch(()=>{});
 }
 
-// ── following Astra's work from the daemon's log ──
-var work = { pos: 0, log: "", state: "", kind: "", pending: "", failed: false };
-
-async function workTick(ctx) {
-  if (posing()) return;  // she is posing for stickers
-  const db = loadDb();
-  let text = "";
-  try {
-    const log = latestLog();
-    const size = import_node_fs.statSync(log).size;
-    if (log !== work.log || size < work.pos) Object.assign(work, { log, pos: size, state: "", kind: "", pending: "" });
-    if (size === work.pos) return;
-    const fd = import_node_fs.openSync(log, "r");
-    const buf = Buffer.alloc(Math.min(size - work.pos, 1 << 20));
-    import_node_fs.readSync(fd, buf, 0, buf.length, size - buf.length);
-    import_node_fs.closeSync(fd);
-    work.pos = size;
-    text = buf.toString("utf8");
-  } catch {
-    return;
-  }
-  if (!db.work.on) return;
-  let shrug = false;
-  for (const line of text.split(/\r?\n/)) {
-    const call = /Executing tool: (\S+)(?: with args: (.*))?/.exec(line);
-    if (call) {
-      const kind = workKindOf(call[1], call[2] || "");
-      if (kind && db.work.kinds[kind]) work.pending = kind;
+// ── following actual Astra work on the existing daemon log ──
+const WORK_STATUS_FILE=import_node_path.join(process.env.APPDATA||"","astra","anim_studio_work.json");
+const WORK_TTL=45000,WORK_MANUAL=8000;
+function freshWork() {return {pos:0,log:"",tail:"",character:"",active:false,kind:"",observed:"",requested:"",confirmed:"",lastSignal:0,expiresAt:0,ended:false,failed:false,manual:false};}
+let work=freshWork(),workTickBusy=false;
+function ownedWorkState(state) {return state===WORK_STATE||WORK_KINDS.some(k=>state===workState(k));}
+function workDiagnostic(db,ctx) {
+  const out={status:"ready",states:[],choices:[],current:{kind:work.kind,state:work.confirmed||work.requested,phase:work.confirmed?"confirmed":work.requested?"requested":"idle",expiresAt:work.expiresAt},body:{}};
+  const f=basePackFile();if(!f)return {...out,status:"no_pack"};
+  try{
+    const text=import_node_fs.readFileSync(f,"utf8");
+    const packDir=import_node_path.dirname(f);
+    out.states=[WORK_STATE,...WORK_KINDS.map(workState)].filter(n=>!!workSourceClip(text,n,packDir));
+    for(const m of text.matchAll(/^[ \t]*\[states\.([\w-]+)\][ \t]*(?:#[^\r\n]*)?$/gm)){
+      if(ownedWorkState(m[1])||!workSourceClip(text,m[1],packDir))continue;
+      out.choices.push({state:m[1],title:db.anims.find(a=>`as_${a.id}`===m[1])?.title||m[1]});
+    }
+    for(const k of ["default",...WORK_KINDS]){const body=workBody(k,text,db.work.animations,packDir);out.body[k]={...body,panel:k==="default"?!!effectRegion(text,`${WORK_STATE}_keys`):!!effectRegion(text,workState(k))&&import_node_fs.existsSync(import_node_path.join(import_node_path.dirname(f),BASE_DIR,workFile(k)))};}
+    if(!db.work.on)return {...out,status:"off"};
+    if(fxWriteIssues.has(f))return {...out,status:"blocked",issue:fxWriteIssues.get(f)};
+    if(!workClipAvailable(text,idleClipOf(text),packDir))return {...out,status:"no_idle"};
+    if(!out.states.includes(WORK_STATE)||WORK_KINDS.some(k=>db.work.kinds[k]&&!out.states.includes(workState(k))))return {...out,status:"pending"};
+    if(!commandsStatus(ctx).anim_play.listening)return {...out,status:"no_command"};
+    return out;
+  }catch(e){return {...out,status:"blocked",issue:String(e.message||e)};}
+}
+function reduceWorkChunk(prev,chunk,config,now=Date.now()) {
+  const w={...prev};const lines=(w.tail+chunk).split(/\r?\n/);w.tail=lines.pop().slice(-65536);
+  for(const line of lines){
+    const call=/Executing tool: (\S+)(?: with args: (.*))?/.exec(line);
+    if(call){
+      const kind=workKindOf(call[1],call[2]||"");
+      w.active=true;w.ended=false;w.manual=false;w.kind=kind&&config.kinds[kind]?kind:"";w.lastSignal=now;w.expiresAt=now+WORK_TTL;
       continue;
     }
-    if (/WARN Astra::ai::tools\S*: \d+: \w+ failed/.test(line)) work.failed = true;
-    const m = /\[anim\] (\w+) : \S+ -> (\S+)/.exec(line);
-    if (m) {
-      // her work ended in a failed tool: a shrug instead of the nod
-      if (m[1] === "action_end" && work.failed && work.state.startsWith(WORK_STATE)) shrug = true;
-      if (m[1] === "action_start" || m[1] === "action_end") work.failed = false;
-      work.state = m[2];
-      if (!work.state.startsWith(WORK_STATE)) Object.assign(work, { kind: "", pending: "" });
+    if(/WARN Astra::ai::tools\S*: \d+: \w+ failed/.test(line))w.failed=true;
+    const m=/\[(anim|interaction)\] (\w+)\s*:\s*\S+\s*->\s*(\S+)/.exec(line);if(!m)continue;
+    const action=m[2],body=m[1]==="anim";if(body)w.observed=m[3];
+    if(action==="action_start"){
+      w.active=true;w.ended=false;w.manual=false;w.lastSignal=now;w.expiresAt=now+WORK_TTL;w.failed=false;
+    }
+    if(action==="action_end") {w.active=false;w.ended=true;w.expiresAt=now;}
+    if(!body)continue;
+    if(ownedWorkState(w.observed)){
+      // Native action_start may put the character into the generic state. It
+      // is the studio's own pack state and can be refined to a specific panel.
+      if(w.active&&(w.requested===w.observed||action==="action_start")) {w.confirmed=w.observed;}
+    }else{
+      // Don't stomp a game, manual pose, or another plug-in's state. A fresh
+      // real tool/action signal is required before we request another cue.
+      if(w.confirmed||w.requested){w.confirmed="";w.requested="";if(action!=="action_start"&&action!=="action_end"&&w.active)w.active=false;}
     }
   }
-  if (shrug) await ctx.fireTrigger("anim_play", { state: "shrug" }).catch(() => {});
-  // she is at work and the latest tool asks for another panel than the one in her hands
-  if (work.state.startsWith(WORK_STATE) && work.pending && work.pending !== work.kind) {
-    work.kind = work.pending;
-    await ctx.fireTrigger("anim_play", { state: workState(work.kind) }).catch(() => {});
+  return w;
+}
+function allowedWorkStart(state) {return ownedWorkState(state)||/^(idle|dance(?:_|$)|listen(?:_|$))/.test(state);}
+function writeWorkStatus(w=work, now=Date.now()) {
+  const character=activeCharacter();const state=w.confirmed||w.requested;
+  try{
+    if(!w.active||!character||w.character!==character||!ownedWorkState(state)||w.expiresAt<=now){import_node_fs.rmSync(WORK_STATUS_FILE,{force:true});return;}
+    const json=JSON.stringify({version:1,character,active:true,kind:w.kind,state,phase:w.confirmed?"confirmed":"requested",expiresAt:Math.min(w.expiresAt,now+WORK_TTL)});
+    const tmp=WORK_STATUS_FILE+".tmp";import_node_fs.mkdirSync(import_node_path.dirname(tmp),{recursive:true});
+    try{import_node_fs.writeFileSync(tmp,json);import_node_fs.renameSync(tmp,WORK_STATUS_FILE);}finally{import_node_fs.rmSync(tmp,{force:true});}
+  }catch{}
+}
+// First read follows the current end of the log instead of replaying old work
+// after plugin restart. Follow rotation, preserve split lines and bound reads.
+function consumeWorkLog(w=work,config,now=Date.now()) {
+  try{
+    const log=latestLog(),size=import_node_fs.statSync(log).size;
+    if(!w.log)return {...w,log,pos:size,tail:""};
+    if(log!==w.log||size<w.pos)return {...freshWork(),character:w.character,log,pos:size};
+    if(size===w.pos)return w;
+    const fd=import_node_fs.openSync(log,"r");let buf;
+    try{const n=Math.min(size-w.pos,1<<20);buf=Buffer.alloc(n);import_node_fs.readSync(fd,buf,0,n,size-n);}finally{import_node_fs.closeSync(fd);}
+    return reduceWorkChunk({...w,pos:size,tail:size-w.pos>buf.length?"":w.tail},buf.toString("utf8"),config,now);
+  }catch{return {...freshWork(),character:w.character};}
+}
+function workLockActive() {return work.active&&work.expiresAt>Date.now();}
+function workBusyElsewhere() {return posing()||avatarBusy||walk.busy||GAMES.has(activity.proc)||(import_node_fs.existsSync(WORK_FLAG)&&activity.idleSec<30);}
+async function driveWork(ctx,db,now=Date.now()) {
+  const observed=work.observed||avatarState().state;
+  if(!db.work.on||work.expiresAt<=now||!work.active){
+    // Release only a state this studio actually observed and still owns.
+    // A native action_end transition or another motion wins without override.
+    if(work.confirmed&&work.confirmed===observed&&ownedWorkState(observed)&&commandsStatus(ctx).anim_play.listening&&!workBusyElsewhere()){
+      const f=basePackFile();let done="idle";
+      try {if(work.failed&&f&&tableRegion(import_node_fs.readFileSync(f,"utf8"),"states.shrug"))done="shrug";}catch{}
+      await ctx.fireTrigger("anim_play",{state:done}).catch(()=>{});
+    }
+    work={...work,active:false,requested:"",confirmed:"",kind:"",expiresAt:0,ended:false,failed:false,manual:false};writeWorkStatus();return;
   }
+  const diagnostic=workDiagnostic(db,ctx);
+  if(diagnostic.status!=="ready"||workBusyElsewhere()){writeWorkStatus({...work,active:false});return;}
+  const target=work.kind&&db.work.kinds[work.kind]?workState(work.kind):WORK_STATE;
+  if(work.confirmed===target||work.requested===target){writeWorkStatus();return;}
+  if(!allowedWorkStart(observed)){writeWorkStatus({...work,active:false});return;}
+  work.requested=target;work.confirmed="";writeWorkStatus();
+  try{await ctx.fireTrigger("anim_play",{state:target});}
+  catch{work.requested="";work.active=false;writeWorkStatus();}
+}
+async function workTick(ctx) {
+  if(workTickBusy)return;workTickBusy=true;
+  try{const db=loadDb(),character=activeCharacter();if(work.character!==character){work={...freshWork(),character};writeWorkStatus();}work=consumeWorkLog(work,db.work);await driveWork(ctx,db);}
+  finally{workTickBusy=false;}
+}
+async function cueWorkTest(ctx,kind) {
+  const db=loadDb(),diag=workDiagnostic(db,ctx);
+  if(diag.status!=="ready")throw new Error(`Work unavailable: ${diag.status}; enable Work, Apply, and create animation commands if needed. ${diag.issue||""}`);
+  if(kind&&!db.work.kinds[kind])throw new Error("This work type is disabled");
+  if(workBusyElsewhere()||work.active||!allowedWorkStart(avatarState().state))throw new Error("Avatar is busy");
+  const target=kind?workState(kind):WORK_STATE,now=Date.now();
+  if(!diag.states.includes(target))throw new Error("Work state is missing; Apply first");
+  work=consumeWorkLog({...work,character:activeCharacter()},db.work,now);
+  work={...work,active:true,kind,requested:target,confirmed:"",manual:true,lastSignal:now,expiresAt:now+WORK_MANUAL,observed:avatarState().state};writeWorkStatus();
+  try{await ctx.fireTrigger("anim_play",{state:target});}catch(e){work.active=false;work.requested="";writeWorkStatus();throw e;}
+  return {ok:true,status:"dispatched",state:target};
 }
 
 // ── the two Astra commands that act on this plugin's triggers ───────────────
@@ -2960,6 +3364,7 @@ function putBlob(value) {
 function readBlob({ token, offset = 0 }) {
   const v = blobs.get(String(token));
   if (v === undefined) throw new Error("expired");
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("invalid blob offset");
   if (Buffer.isBuffer(v)) return { data: v.subarray(offset, offset + BLOB_CHUNK).toString("base64") };
   const fd = import_node_fs.openSync(v, "r");
   try {
@@ -2971,15 +3376,31 @@ function readBlob({ token, offset = 0 }) {
   }
 }
 
-// the body of the worn character (or the first one wearing the studio)
+// Resolve only the active character's declared local VRM. Do not silently show another
+// avatar when a built-in character or a missing model cannot be read. The editor can
+// instead accept a local VRM picked expressly by the user (in the browser).
 function editorModel() {
   const chars = listCharacters();
-  const id = chars.list.find((c) => c.active)?.id || chars.list.find((c) => c.attached)?.id;
-  if (!id) throw new Error("no VRM character to preview on — create one in Astra → Model → Characters");
+  const id = chars.active || chars.list.find((c) => c.attached)?.id;
+  if (!id || !chars.list.some((c) => c.id === id))
+    throw new Error("Active character has no local VRM configuration");
   const c = readCharacter(id);
-  const file = import_node_path.resolve(PACK_ROOT, c.model);
-  if (!import_node_fs.existsSync(file)) throw new Error(`model not found: ${file}`);
-  return { file, name: c.name };
+  const model = c.model;
+  if (!model || /^builtin:/i.test(model)) throw new Error("Active character has no local VRM file");
+  const candidates = import_node_path.isAbsolute(model) ? [model] : [
+    import_node_path.resolve(PACK_ROOT, model),
+    import_node_path.resolve(import_node_path.dirname(c.file), model)
+  ];
+  const file = candidates.find((f) => {
+    if (!/\.vrm$/i.test(f)) return false;
+    try { return import_node_fs.statSync(f).isFile(); } catch { return false; }
+  });
+  if (!file) throw new Error("Active character's VRM file is missing");
+  const stat = import_node_fs.statSync(file);
+  // Identify the actual file (including the character id) without leaking its path
+  // through the bridge. ctime also changes if a same-size file is overwritten.
+  const key = createHash("sha256").update(JSON.stringify([id, file, stat.size, stat.mtimeMs, stat.ctimeMs])).digest("hex");
+  return { file, name: c.name, key };
 }
 
 // what the editor may change, from what the page sent
@@ -3120,9 +3541,10 @@ function getState(ctx) {
   if (measureTempos(db)) saveDb(db);
   return {
     anims: db.anims, reroll: db.reroll || [20, 35], life: db.life, characters: listCharacters(), folder: STUDIO,
+    catalog: catalogState(db,listCharacters()), fxDiagnostic: fxDiagnostic(db),
     period: currentPeriod(), periodHours: PERIOD_HOURS, commands: commandsStatus(ctx), outfit: db.outfit,
-    fxIcons: Object.keys(FX_ICONS), fxHub: fxHub(), basePack: !!basePackFile(), ownPackable: !basePackFile() && canMakeOwnPack(),
-    smoothDance: db.smoothDance, beatSync: db.beatSync, walk: db.walk, work: db.work, mouse: db.mouse, sleep: db.sleep
+    fxIcons: Object.keys(FX_ICONS), fxHub: currentFxAvailability(), sleepDiagnostic: sleepDiagnostic(db,ctx), basePack: !!basePackFile(), ownPackable: !basePackFile() && canMakeOwnPack(),
+    smoothDance: db.smoothDance, beatSync: db.beatSync, walk: db.walk, work: db.work, workDiagnostic:workDiagnostic(db,ctx), mouse: db.mouse, sleep: db.sleep
   };
 }
 
@@ -3143,7 +3565,7 @@ export const app = plugin({
     anim_say: { label: "Anim Studio: phrase to say ({text})", fields: [] }
   },
   onStart: async (ctx) => {
-    startWatch(ctx);
+    if (process.platform === "win32") startWatch(ctx);
     try {
       const fixed = repairRetired();
       if (fixed.length) void ctx.info(`Anim Studio: repaired a missing built-in picture in ${fixed.join(", ")}`).catch(() => {});
@@ -3161,6 +3583,9 @@ export const app = plugin({
     }],
     onCall: {
       getState: async (_p, ctx) => getState(ctx),
+      catalogMeta: async (p) => catalogMeta(p),
+      catalogView: async (p) => catalogView(p),
+      importStarter: async (p) => importStarter(p),
       pickFile: async () => ({
         // a top-most owner keeps the dialog in front of the Astra window
         path: await powershell("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $o=New-Object System.Windows.Forms.Form -Property @{TopMost=$true;ShowInTaskbar=$false;WindowState='Minimized'}; $d=New-Object System.Windows.Forms.OpenFileDialog; $d.Filter='Animations (*.vrma;*.fbx;*.glb;*.anim;*.unitypackage)|*.vrma;*.fbx;*.glb;*.anim;*.unitypackage|All files (*.*)|*.*'; if($d.ShowDialog($o) -eq 'OK'){Write-Output $d.FileName}; $o.Dispose()", 600000)
@@ -3293,40 +3718,36 @@ export const app = plugin({
         saveDb(db);
         return db.sleep;
       },
-      testSleep: async (_p, ctx) => {
-        dozing.on = true;
-        await ctx.fireTrigger("anim_play", { state: SLEEP_STATE });
-        return true;
-      },
+      testSleep: async (_p, ctx) => cueSleep(ctx,true),
       setWork: async (p) => {
         const db = loadDb();
         const patch = p.patch || {};
         if ("on" in patch) db.work.on = !!patch.on;
         for (const k of WORK_KINDS) if (patch.kinds && k in patch.kinds) db.work.kinds[k] = !!patch.kinds[k];
+        if(patch.animations&&typeof patch.animations==="object")for(const k of ["default",...WORK_KINDS])if(k in patch.animations){const v=patch.animations[k];if(v==="")delete db.work.animations[k];else if(typeof v==="string"&&/^[\w-]{1,80}$/.test(v)&&!ownedWorkState(v))db.work.animations[k]=v;else throw new Error("Invalid work state");}
         saveDb(db);
         return db.work;
       },
       // a panel in her hands for a few seconds, as if Astra were doing that
-      testWork: async (p, ctx) => {
-        const kind = WORK_KINDS.includes(p.kind) ? p.kind : "";
-        await ctx.fireTrigger("anim_play", { state: kind ? workState(kind) : WORK_STATE });
-        setTimeout(() => ctx.fireTrigger("anim_play", { state: "idle" }).catch(() => {}), 8000).unref?.();
-        return true;
-      },
+      testWork: async (p, ctx) => cueWorkTest(ctx,WORK_KINDS.includes(p.kind)?p.kind:""),
       testWalk: async (p, ctx) => walkAct(ctx, String(p.what || "walk"), p.id ? String(p.id) : ""),
       walkPlace: async () => (walk.busy ? "busy" : walkPlace()),
       createCommands: async (_p, ctx) => createCommands(ctx),
       makeOwnPack: async () => makeOwnPack(),
       // editor: the clip as it is now, and before any edit (to compare), plus her model
       editorOpen: async (p) => {
-        const a = loadDb().anims.find((x) => x.id === p.id);
+        const sample = typeof p.id === "string" && p.id.startsWith("sample:") ? STARTER_CATALOG.find(e=>e.id===p.id.slice(7)) : null;
+        const a=sample?{id:p.id,title:sample.en,kind:"vrma",duration:sample.duration,speed:1,inplace:true}:loadDb().anims.find(x=>x.id===p.id);
         if (!a) throw new Error("not found");
-        const raw = rawVrma(a);
-        const model = editorModel();
-        return {
-          anim: a, info: vrmaInfo(raw), raw: putBlob(raw), clip: putBlob(touchedUp(a) ? vrmaEdit(raw, editOf(a)) : raw),
-          model: { ...putBlob(model.file), name: model.name, file: import_node_path.basename(model.file) }
-        };
+        const raw=sample?Buffer.from(STARTER_ASSETS[sample.id]):rawVrma(a);
+        let model = null, modelError = "";
+        try {
+          const m = editorModel();
+          model = { ...putBlob(m.file), name: m.name, key: m.key };
+        } catch (e) { modelError = e.message || String(e); }
+        return { anim: a, info: vrmaInfo(raw), raw: putBlob(raw),
+          clip: putBlob(touchedUp(a) ? vrmaEdit(raw, editOf(a)) : raw), model, modelError };
+
       },
       editorBuild: async (p) => {
         const a = loadDb().anims.find((x) => x.id === p.id);
@@ -3359,8 +3780,8 @@ export const app = plugin({
       // these answer at once and the page asks `job` how it went.
       apply: async () => startJob(() => withAvatar(async () => {
         const db = loadDb();
+        ensureAttached(db); // include first-time attached character's local FX pack
         writePack(db);
-        ensureAttached(db);
         return restartAvatar();
       })),
       // Astra's commands only cue the states of her own pack, never an add-on's (CUE_STATE_UNKNOWN), so
@@ -3385,6 +3806,15 @@ export const app = plugin({
         import_node_child_process.spawn("explorer.exe", [dir], { detached: true, stdio: "ignore" }).unref();
         return true;
       },
+      openMotionSource: async (p) => {
+        const url=motionSourceUrl(p?.id);
+        if(process.platform!=="win32")return {ok:false,url};
+        return new Promise(resolve=>{
+          const child=import_node_child_process.spawn("explorer.exe",[url],{detached:true,stdio:"ignore",shell:false});
+          child.once("error",()=>resolve({ok:false,url}));
+          child.once("spawn",()=>{child.unref();resolve({ok:true,url});});
+        });
+      },
       openFolder: async () => {
         import_node_fs.mkdirSync(STUDIO, { recursive: true });
         import_node_child_process.spawn("explorer.exe", [STUDIO], { detached: true, stdio: "ignore" }).unref();
@@ -3395,5 +3825,5 @@ export const app = plugin({
   healthCheck: () => ({ healthy: true, status: "ok" })
 });
 // for test/*.test.mjs
-export const internals = { repairRetired, inspectFile, unityAnims, buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf, mouseChoice, addonFor, copyAnimsFrom, syncCharAddons, loadDb, saveDb, writePack, importFile };
+export const internals = { workDiagnostic,workBody,workSourceClip,freshWork,reduceWorkChunk,consumeWorkLog,ownedWorkState,allowedWorkStart,cueWorkTest,workTick,WORK_STATUS_FILE, motionSourceUrl, MOTION_SOURCES, prepareFxHub,fxCanUse,sleepDiagnostic,cueSleep,readWithArray, replacePackAtomic, fxDiagnostic, catalogMeta,catalogView,catalogMigrate,catalogState,importStarter,guessCategory,STARTER_CATALOG,STARTER_ASSETS,editorModel, characterValue, readBlob, putBlob, repairRetired, inspectFile, unityAnims, buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf, mouseChoice, addonFor, copyAnimsFrom, syncCharAddons, loadDb, saveDb, writePack, importFile };
 if (require.main === module) app.run();
