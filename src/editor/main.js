@@ -109,7 +109,7 @@ export async function open(anim, ctx) {
       <div class="ed-seg"><button data-v="edited" class="on">${T("edited")}</button><button data-v="original">${T("original")}</button></div>
       <button class="btn" data-a="reset">${T("reset")}</button>
       <button class="btn primary" data-a="save" disabled>${T("save")}</button>
-      ${previewOnly&&ctx.onAdd?`<button class="btn primary" data-a="sample-add">${T("addLibrary")}</button>`:""}<button class="btn" data-a="close">${T("close")}</button></div>
+      ${previewOnly&&ctx.onAdd?`<button class="btn primary" data-a="sample-add">${esc(ctx.addLabel||T("addLibrary"))}</button>`:""}<button class="btn" data-a="close">${T("close")}</button></div>
     <div class="ed-flowhint">${T(previewOnly?"previewOnlyHint":"editFlowHint")}</div>
     <div class="ed-main"><div class="ed-view"><div class="ed-msg" role="status">${T("loading")}</div><div class="ed-model-tools"><button class="btn" data-a="model-current">${T("loadCurrent")}</button><button class="btn" data-a="model-file">${T("chooseModel")}</button><button class="btn" data-a="frame">${T("frame")}</button><input class="ed-model-input" type="file" accept=".vrm" hidden></div></div><div class="ed-side"></div></div>
     <div class="ed-bar"><button class="btn" data-a="play">${T("pause")}</button>
@@ -145,9 +145,9 @@ export async function open(anim, ctx) {
   try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); }
   catch (err) {
     say(T("noWebGL"));
-    bg.querySelector("[data-a=close]").onclick = () => bg.remove();
+    bg.querySelector("[data-a=close]").onclick = () => {bg.remove();ctx.onClose?.();};
     bg.querySelectorAll("button:not([data-a=close]):not([data-a=sample-add])").forEach(b => b.disabled = true);
-    if(previewOnly&&ctx.onAdd){const b=bg.querySelector("[data-a=sample-add]");b.onclick=async()=>{b.disabled=true;if(await ctx.onAdd())bg.remove();else b.disabled=false;};}
+    if(previewOnly&&ctx.onAdd){const b=bg.querySelector("[data-a=sample-add]");b.onclick=async()=>{b.disabled=true;if(await ctx.onAdd()){bg.remove();ctx.onClose?.();}else b.disabled=false;};}
     return;
   }
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
@@ -542,7 +542,7 @@ export async function open(anim, ctx) {
       releaseModel();
       grid.geometry.dispose(); grid.material.dispose();
       renderer.dispose(); renderer.forceContextLoss();
-      bg.remove();
+      bg.remove();ctx.onClose?.();
     }
   });
   const modelInput = bg.querySelector(".ed-model-input");

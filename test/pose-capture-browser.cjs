@@ -68,7 +68,7 @@ unexpected.push(u.hostname);return route.abort();
 await page.goto('http://host.local');const frame=page.frameLocator('iframe');
 await frame.locator('.guide-steps .guide-step').first().waitFor();
 await frame.locator('.guide-nav').getByRole('button',{name:'Анимации',exact:true}).click();
-await frame.getByRole('button',{name:'Создать анимацию',exact:true}).click();
+await frame.locator('.guide-nav').getByRole('button',{name:/Лаборатория/}).click();await frame.getByRole('tab',{name:'Создание и редактор'}).click();await frame.getByRole('button',{name:'Создать анимацию',exact:true}).click();
 const pose=frame.locator('.pose-shell');await pose.locator('[data-a=save]:enabled').waitFor({timeout:30000});assert(await pose.evaluate(()=>window.__poseCreator.hipReady),'centered humanoid supports bounded hips correction');
 const current=()=>pose.evaluate(()=>({tracks:JSON.stringify(window.__poseCreator.tracks),keys:JSON.stringify(window.__poseCreator.keys),pose:JSON.stringify(window.__poseCreator.draft),project:window.__poseCreator.projectId}));
 const before=await current();

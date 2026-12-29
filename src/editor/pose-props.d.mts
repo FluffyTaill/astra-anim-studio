@@ -1,0 +1,11 @@
+export type CupProp={id:'cup';hand:'leftHand'|'rightHand';visible:boolean;position:number[];rotation:number[];scale:number};
+export type CupKey={time:number;prop:CupProp};
+export const PROP_LIMITS:Readonly<{maxKeys:number;maxPosition:number;minScale:number;maxScale:number;maxDuration:number}>;
+export function defaultProp():CupProp;
+export function validateProp(value:unknown):CupProp;
+export function validatePropTrack(track:unknown,duration?:number):CupKey[];
+export function clonePropTrack(track:unknown):CupKey[];
+export function samplePropTrack(track:unknown,time:number):CupProp;
+export function recordPropKey(track:unknown,time:number,prop:unknown,duration:number):CupKey[];
+export function deletePropKey(track:unknown,time:number):CupKey[];
+export function rescalePropTrack(track:unknown,oldDuration:number,newDuration:number):CupKey[];

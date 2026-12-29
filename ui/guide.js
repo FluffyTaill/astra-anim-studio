@@ -1,8 +1,8 @@
 // Navigation and first-use help. Does not change saved animation or behavior settings.
-let guidePage="start", libraryTab="my", autoView="companion";
+let guidePage="start", libraryTab="my", communityTab="community", labTab="editor", labClip="", autoView="companion";
 const guideOpen=new Set();
 const GTABLE={
-ru:{start:"Начало",library:"Анимации",automation:"Автоматизация",advanced:"Дополнительно",
+ru:{start:"Начало",library:"Анимации",automation:"Автоматизация",advanced:"Дополнительно",community:"Сообщество",lab:"Лаборатория",
 tag:"Движения твоего аватара",intro:"Выбери движение, посмотри его на своей модели, затем подключи к аватару.",
 current:"Текущая модель",pack:"Набор",attached:"Подключён",detached:"Не подключён",builtin:"Встроенный",noModel:"Модель не выбрана",declared:"Объявлено в наборе",enabled:"Включено в библиотеке",pending:"Есть новые движения для применения",dirty:"Есть изменения. Нажми «Применить».",clean:"После изменений нажимай «Применить».",
 attach:"Подключить к текущей модели",modelHelp:"Выбери VRM в Astra → Модель → Персонажи. Предпросмотр встроенного аватара может потребовать его VRM-файл.",
@@ -21,7 +21,7 @@ characters:"Персонажи и подключение",effects:"Набор и
 dance:"Настройки танцев",stickers:"Стикеры",files:"Файлы и полная справка",moreFilters:"Другие фильтры",batch:"Выбрать несколько",cancelBatch:"Обычный список",settings:"Настроить",preview:"Предпросмотр",desktop:"Показать на рабочем столе",desktopHint:"Аватар перезапустится, чтобы сыграть выбранное движение. Продолжить?",desktopGo:"Показать",available:"Доступна",unavailable:"Выключена",when:"Когда играть",whenHint:"Включи только нужные варианты. Если ничего не выбрано, движение запускается вручную или из другого плагина.",
 enable:"Разрешить для аватара",expert:"Дополнительные параметры",edit:"Редактировать движение",editHint:"Редактор позволяет менять ключи, позы и время. Сохранить записывает изменения, Применить обновляет аватар.",
 applyHint:"Сначала настрой, затем примени",quick:"Три шага",done:"Список движений",copyHint:"Копирование и подключение других моделей",nativeHint:"Проверка нативных эффектов",filterSummary:"Активные фильтры",showMy:"Открыть мои анимации",addedHint:"Движение в библиотеке. Нажми «Применить», чтобы оно появилось в наборе аватара."},
-en:{start:"Start",library:"Animations",automation:"Automation",advanced:"Advanced",
+en:{start:"Start",library:"Animations",automation:"Automation",advanced:"Advanced",community:"Community",lab:"Laboratory",
 tag:"Your avatar's motions",intro:"Choose a motion, preview it on your model, then apply it to your avatar.",
 current:"Current model",pack:"Pack",attached:"Attached",detached:"Not attached",builtin:"Built-in",noModel:"No model selected",declared:"Declared in pack",enabled:"Enabled in library",pending:"New motions need Apply",dirty:"Changes pending — click Apply.",clean:"Click Apply after making changes.",
 attach:"Attach to current model",modelHelp:"Choose a VRM in Astra → Model → Characters. A built-in avatar may require its local VRM file for preview.",
@@ -43,9 +43,14 @@ applyHint:"Configure first, then Apply",quick:"Three steps",done:"Motion list",c
 };
 const GT=k=>(GTABLE[lang]||GTABLE.en)[k]||k;
 function guideGo(page,sub) {
- if(!["start","library","automation","advanced"].includes(page))return;
+ // Preserve existing internal deep-links while moving their destination to the new section.
+ if(page==="library"&&["community","sources"].includes(sub))page="community";
+ if(page==="library"&&sub==="scenes")page="lab";
+ if(!["start","library","community","automation","advanced","lab"].includes(page))return;
  guidePage=page;
- if(page==="library"){if(["starter","my","sources"].includes(sub))libraryTab=sub;cat.mode=libraryTab;}
+ if(page==="library"){if(["starter","my"].includes(sub))libraryTab=sub;cat.mode=libraryTab;}
+ if(page==="community"){if(["community","sources"].includes(sub))communityTab=sub;cat.mode=communityTab;}
+ if(page==="lab"){if(["editor","scenes"].includes(sub))labTab=sub;}
  if(page==="automation"){if(sub==="companion"||sub==="astra")autoView=sub;cat.mode="integration";}
  if(page==="advanced"&&sub)guideOpen.add(sub);
  Object.assign(cat,{query:"",category:"",format:"",status:"",source:"",fav:false,page:0,activity:"",ready:false});
@@ -54,7 +59,8 @@ function guideGo(page,sub) {
  if(page==="automation"&&autoView==="astra")checkWalkPlace();
 }
 function guideImport(){guideGo("library","my");startImport();}
-function guideCreateLabel(){return (lang==="ru"?"Создать анимацию":"Create animation")+' <small aria-hidden="true" class="muted" style="border:1px solid var(--line);border-radius:4px;padding:1px 3px">'+(lang==="ru"?"Тест":"Experimental")+'</small>';}
+function guideCreateLabel(){return lang==="ru"?"Создать анимацию":"Create animation";}
+function guideLabEdit(id){labClip=id;guideGo("lab","editor");}
 let guideCreating=false;
 async function guideCreate(importId=null,captureFromMedia=false){
  if(guideCreating||document.querySelector(".pose-shell"))return;guideCreating=true;
@@ -78,18 +84,23 @@ function guideStatus(){
 function guideHeader(){
  return `<header class="guide-header"><div class="guide-brand"><div class="guide-logo" aria-hidden="true">AS</div><div><h1><span>Anim Studio</span></h1><small>${GT("tag")}</small></div></div>
  <div class="guide-header-actions"><button class="btn" aria-label="${lang==="ru"?"English":"Русский"}" onclick="toggleLang()">${lang==="ru"?"EN":"RU"}</button><button class="btn" onclick="guideGo('start')">${GT("help")}</button><button class="btn apply ${dirty?"dirty":""}" id="applyBtn" onclick="apply()" ${busy?"disabled":""}>${busy?GT("applying"):GT("apply")}</button></div></header>
- <nav class="guide-nav" aria-label="${lang==="ru"?"Разделы Anim Studio":"Anim Studio sections"}">${[["start","⌂"],["library","▤"],["automation","◷"],["advanced","⚙"]].map(([p,i])=>`<button type="button" class="guide-nav-item ${guidePage===p?"active":""}" aria-current="${guidePage===p?"page":"false"}" onclick="guideGo('${p}')"><span aria-hidden="true">${i}</span>${GT(p)}</button>`).join("")}</nav>`;
+ <nav class="guide-nav" aria-label="${lang==="ru"?"Разделы Anim Studio":"Anim Studio sections"}">${[["start","⌂"],["library","▤"],["community","◎"],["automation","◷"],["advanced","⚙"],["lab","⚗"]].map(([p,i])=>`<button type="button" class="guide-nav-item ${p==="lab"?"guide-nav-lab":""} ${guidePage===p?"active":""}" aria-current="${guidePage===p?"page":"false"}" onclick="guideGo('${p}')"><span aria-hidden="true">${i}</span>${GT(p)}${p==="lab"?` <b class="guide-test-label">${lang==="ru"?"ТЕСТ":"TEST"}</b>`:""}</button>`).join("")}</nav>`;
 }
 function guideStep(n,title,body,actions){return `<article class="guide-step"><span class="guide-number">${n}</span><div class="guide-step-main"><h3>${GT(title)}</h3><p>${GT(body)}</p><div class="guide-step-actions">${actions}</div></div></article>`;}
 function guideStart(){
- const primary=`<button class="btn primary" onclick="guideGo('library','starter')">${GT("browse")}</button><button class="btn" onclick="guideImport()">${GT("import")}</button><button class="btn" onclick="guideCreate()">${guideCreateLabel()}</button><button class="btn" onclick="guideCreate(null,true)">${lang==="ru"?"По фото / видео · тест":"From photo / video · beta"}</button><button class="btn" onclick="guideGo('library','sources')">${sourceT("tab")}</button>`;
+ const primary=`<button class="btn primary" onclick="guideGo('library','starter')">${GT("browse")}</button><button class="btn" onclick="guideImport()">${GT("import")}</button>`;
  return `<section class="guide-intro"><div><div class="guide-kicker">${GT("guideTitle")}</div><h2 id="guide-heading" tabindex="-1">${GT("intro")}</h2></div><div class="guide-orbit" aria-hidden="true">✦</div></section>
  <div class="guide-steps">${guideStep(1,"step1","step1body",primary)}${guideStep(2,"step2","step2body",`<button class="btn" onclick="guideGo('library','my')">${GT("my")} · ${st.anims.length}</button>`)}${guideStep(3,"step3","step3body",`<button class="btn apply" onclick="apply()" ${busy?"disabled":""}>${GT("apply")}</button>`)}</div>
  <section class="card guide-next"><div><h2>${GT("next")}</h2><p class="muted">${GT("nextbody")}</p></div><button class="btn" onclick="guideGo('automation','companion')">${GT("assign")}</button></section>
  <section class="card guide-faq"><h2>${GT("help")}</h2>${[1,2,3,4,5,6].map(i=>guideDetail("faq"+i,GT("q"+i),`<p>${GT("a"+i)}</p>`)).join("")}</section>`;
 }
 function guideLibrary(){
- return `<section class="card guide-library"><div class="guide-page-head"><div><h2 id="guide-heading" tabindex="-1">${GT("library")}</h2><p class="muted">${GT("libraryHint")}</p></div><div class="row"><button class="btn primary" onclick="guideCreate()">${guideCreateLabel()}</button><button class="btn" onclick="guideCreate(null,true)">${lang==="ru"?"По фото / видео · тест":"From photo / video · beta"}</button><button class="btn" onclick="guideImport()">${GT("import")}</button></div></div>${catalogSelector()}</section>`;
+ return `<section class="card guide-library"><div class="guide-page-head"><div><h2 id="guide-heading" tabindex="-1">${GT("library")}</h2><p class="muted">${GT("libraryHint")}</p></div><div class="row"><button class="btn primary" onclick="guideImport()">${GT("import")}</button>${cat.mode==="my"?`<button class="btn" onclick="shareCommunityCollection()">${cText("Поделиться набором","Share collection")}</button>`:""}</div></div>${catalogSelector()}</section>`;
+}
+function guideCommunity(){return `<section class="card guide-library"><h2 id="guide-heading" tabindex="-1">${GT("community")}</h2><p class="muted">${cText("Открой работы сообщества или найди анимации у авторов. Поделиться своей работой можно из «Мои анимации».","Browse community works or find motions from creators. Share your own from My animations.")}</p>${catalogSelector()}</section>`;}
+function guideLab(){
+ const ru=lang==="ru",clips=st.anims.filter(a=>["vrma","fbx"].includes(a.kind));if(!clips.some(a=>a.id===labClip))labClip="";
+ return `<section class="card guide-lab"><h2 id="guide-heading" tabindex="-1">${GT("lab")}</h2><aside class="guide-lab-warning" aria-label="${ru?"Экспериментальные функции":"Experimental features"}"><strong><span aria-hidden="true">⚠</span> ${ru?"ТЕСТ · Экспериментальные функции":"TEST · Experimental features"}</strong><p>${ru?"Возможны ошибки и различия между моделями. Проверяй движения в предпросмотре, не заменяй исходники. На рабочем столе результат появится только после добавления и «Применить». Предметы в редакторе — только предпросмотр; фото/видео не всегда точно определяют позу.":"Errors and model-specific differences are possible. Preview results and keep originals. Desktop playback requires adding and applying the result. Editor props are preview-only; photo/video pose estimates are approximate."}</p></aside><div class="catalog-tabs" role="tablist" aria-label="${GT("lab")}"><button role="tab" aria-selected="${labTab==='editor'}" class="btn ${labTab==='editor'?'primary':''}" onclick="guideGo('lab','editor')">${ru?"Создание и редактор":"Creation and editor"}</button><button role="tab" aria-selected="${labTab==='scenes'}" class="btn ${labTab==='scenes'?'primary':''}" onclick="guideGo('lab','scenes')">${ru?"Сцены · Тест":"Scenes · Experimental"}</button></div>${labTab==="scenes"?scenePanel():`<div class="guide-lab-grid"><article class="guide-lab-tool"><h3>${ru?"Редактор поз":"Pose editor"}</h3><p>${ru?"Создавай ключевые позы, движения, мимику и пробуй предметы в 3D.":"Create key poses, motions, expressions and try props in 3D."}</p><button class="btn primary" onclick="guideCreate()">${guideCreateLabel()}</button></article><article class="guide-lab-tool"><h3>${ru?"Захват по фото и видео":"Photo and video capture"}</h3><p>${ru?"Локальное распознавание позы и перенос движения на VRM. Результат можно исправить вручную.":"Local pose estimation and motion retargeting to VRM. Refine the result manually."}</p><button class="btn" onclick="guideCreate(null,true)">${ru?"По фото / видео":"From photo / video"}</button></article><article class="guide-lab-tool"><h3>${ru?"Редактировать готовое движение":"Edit an existing motion"}</h3><p>${ru?"Открой копию VRMA или FBX. Исходная анимация останется неизменной.":"Open a VRMA or FBX copy. The original animation stays unchanged."}</p><select class="text" aria-label="${ru?"Анимация для редактора":"Motion to edit"}" onchange="labClip=this.value;document.getElementById('lab-edit-btn').disabled=!labClip"><option value="">${ru?"Выбери анимацию":"Choose an animation"}</option>${clips.map(a=>`<option value="${esc(a.id)}" ${a.id===labClip?'selected':''}>${esc(a.title||a.id)}</option>`).join('')}</select><button id="lab-edit-btn" class="btn" ${labClip?'':'disabled'} onclick="guideCreate(labClip)">${ru?"Открыть в редакторе поз":"Open in pose editor"}</button></article></div>`}</section>`;
 }
 function guideAutomation(){
  return `<section class="card guide-automation"><h2 id="guide-heading" tabindex="-1">${GT("automation")}</h2><p class="muted">${GT("autoHint")}</p><div class="catalog-tabs" role="tablist"><button role="tab" aria-selected="${autoView==="companion"}" class="btn ${autoView==="companion"?"primary":""}" onclick="guideGo('automation','companion')">${GT("cl")}</button><button role="tab" aria-selected="${autoView==="astra"}" class="btn ${autoView==="astra"?"primary":""}" onclick="guideGo('automation','astra')">${GT("astra")}</button></div>${autoView==="companion"?`<p class="guide-soft">${GT("clHint")}</p>${catalogSelector()}`:`<p class="guide-soft">${GT("reactIntro")}</p>${guideDetail("time",T("life"),lifeCard())}${guideDetail("walk",T("walk"),walkCard())}${guideDetail("work",T("work"),workCard())}${guideDetail("mood",T("mood"),moodCard())}${guideDetail("outfit",T("outfit"),outfitCard())}`}</section>`;
@@ -99,7 +110,7 @@ function guideAdvanced(){
  return `<section class="card guide-advanced"><h2 id="guide-heading" tabindex="-1">${GT("advanced")}</h2>${guideDetail("characters",GT("characters"),characterCard(),GT("copyHint"))}${guideDetail("effects",GT("effects"),`<p class="muted">${GT("effectsHint")}</p>${effectAction}${catalogFxStatus()}`,GT("nativeHint"))}${guideDetail("dance",GT("dance"),danceSettingsCard())}${guideDetail("stickers",GT("stickers"),stickerCard())}${guideDetail("files",GT("files"),`<button class="btn" onclick="call('openFolder')">${T("folder")}</button><div class="guide-help-full">${T("helpBody")}</div>`)}`+'</section>';
 }
 function guideShell(){
- return `${guideHeader()}${guideStatus()}${banner?`<div role="status" class="${banner.cls} guide-banner">${banner.html??esc(banner.text)}</div>`:""}<main>${guidePage==="start"?guideStart():guidePage==="library"?guideLibrary():guidePage==="automation"?guideAutomation():guideAdvanced()}</main>`;
+ return `${guideHeader()}${guideStatus()}${banner?`<div role="status" class="${banner.cls} guide-banner">${banner.html??esc(banner.text)}</div>`:""}<main>${guidePage==="start"?guideStart():guidePage==="library"?guideLibrary():guidePage==="community"?guideCommunity():guidePage==="lab"?guideLab():guidePage==="automation"?guideAutomation():guideAdvanced()}</main>`;
 }
 async function openReadOnlyPreview(id){
  const a=st.anims.find(x=>x.id===id);if(!a)return;

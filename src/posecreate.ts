@@ -1,6 +1,7 @@
 // Standalone VRMA authored from a model-independent, normalized humanoid pose.
 // The neutral hierarchy is the same world-aligned T-pose skeleton used by the
 // Unity importer. Never copy a user's VRM mesh, materials, or raw rest transforms.
+import { motionAsset, plainCredit, cleanSourceCredits } from './vrma-metadata';
 import { SKELETON } from './unityanim';
 import { STANDARD_FACE_NAMES, MAX_EXPRESSIONS, expressionChannelCount, isCustomFaceName, isStandardFaceName, validExpressionName } from './expression-names.mjs';
 export { MAX_EXPRESSIONS, MAX_CUSTOM_EXPRESSIONS, expressionChannelCount, isCustomFaceName, validExpressionName } from './expression-names.mjs';
@@ -39,13 +40,13 @@ function timeOf(t:any,d:number):number {
   return Math.fround(t);
 }
 
-export function validatePoseCreate(input:unknown):{title:string,duration:number,keys:Pose[],bones:string[],faces:string[],usesHipsTranslation:boolean} {
+export function validatePoseCreate(input:unknown,limits:{minDuration:number,maxKeys:number}=POSE_LIMITS):{title:string,duration:number,keys:Pose[],bones:string[],faces:string[],usesHipsTranslation:boolean} {
   const p=record(input,'pose animation');
-  for(const k of Object.keys(p))if(!['title','duration','keys'].includes(k))throw new Error(`Unsupported animation field: ${k}`);
+  for(const k of Object.keys(p))if(!['title','duration','keys','author','sourceCredits'].includes(k))throw new Error(`Unsupported animation field: ${k}`);
   if(typeof p.title!=='string'||!p.title.trim()||[...p.title.trim()].length>POSE_LIMITS.maxTitle||/[\u0000-\u001f\u007f-\u009f]/.test(p.title))throw new Error('Animation title must be 1–80 printable characters');
   const duration=p.duration;
-  if(typeof duration!=='number'||!Number.isFinite(duration)||duration<POSE_LIMITS.minDuration||duration>POSE_LIMITS.maxDuration)throw new Error('Animation duration must be between 3 and 60 seconds');
-  if(!Array.isArray(p.keys)||p.keys.length<POSE_LIMITS.minKeys||p.keys.length>POSE_LIMITS.maxKeys)throw new Error('Animation must have between 2 and 120 key poses');
+  if(typeof duration!=='number'||!Number.isFinite(duration)||duration<limits.minDuration||duration>POSE_LIMITS.maxDuration)throw new Error(`Animation duration must be between ${limits.minDuration} and 60 seconds`);
+  if(!Array.isArray(p.keys)||p.keys.length<POSE_LIMITS.minKeys||p.keys.length>limits.maxKeys)throw new Error(`Animation must have between 2 and ${limits.maxKeys} key poses`);
   const bones=new Set<string>(),faces=new Set<string>();
   let previous=-1,usesHipsTranslation=false;
   const keys:Pose[]=p.keys.map((raw:any)=>{
@@ -71,14 +72,15 @@ export function validatePoseCreate(input:unknown):{title:string,duration:number,
     return {time,bones:cleanBones,face:cleanFace,hipsOffset:offset};
   });
   if(!bones.size&&!faces.size&&!usesHipsTranslation)throw new Error('Set at least one humanoid bone, facial expression or hips offset before saving');
-  return {title:p.title.trim(),duration:Math.fround(duration),keys,bones:POSE_BONES.filter(n=>bones.has(n)),faces:[...POSE_FACES.filter(n=>faces.has(n)),...[...faces].filter(isCustomFaceName)],usesHipsTranslation};
+  return {title:p.title.trim(),duration:Math.fround(duration),keys,bones:POSE_BONES.filter(n=>bones.has(n)),faces:[...POSE_FACES.filter(n=>faces.has(n)),...[...faces].filter(isCustomFaceName)],usesHipsTranslation,author:plainCredit(p.author,120),sourceCredits:cleanSourceCredits(p.sourceCredits),derived:Object.hasOwn(p,"sourceCredits")};
 }
 
 // Endpoints are held; missing fields mean retain previous value, beginning neutral.
 // Use only glTF LINEAR (rotation sampler uses normalized shortest-path quaternion
 // interpolation). Continuity of quaternion signs is explicit for all consumers.
-export function poseToVrma(input:unknown,{glbAdder,writeGlb}:{glbAdder:any,writeGlb:any}):Buffer {
-  const p=validatePoseCreate(input);
+export function poseToVrma(input:unknown,{glbAdder,writeGlb}:{glbAdder:any,writeGlb:any},scene=false):Buffer {
+  // Only trusted scene compiler sets this flag; user pose editor retains 120-key bound.
+  const p=validatePoseCreate(input,scene?{minDuration:.1,maxKeys:1901}:POSE_LIMITS);
   const nodes:any[]=SKELETON.map(([name,,translation])=>({name,translation:[...translation]}));
   const idx=new Map(SKELETON.map(([n],i)=>[n,i]));
   SKELETON.forEach(([name,parent])=>{if(parent)(nodes[idx.get(parent)!].children ||= []).push(idx.get(name));});
@@ -88,7 +90,7 @@ export function poseToVrma(input:unknown,{glbAdder,writeGlb}:{glbAdder:any,write
   for(const name of p.faces){const node=nodes.length;nodes.push({name:isStandardFaceName(name)?`expr_${name}`:`expr_${name}_weight`});roots.push(node);exprNodes[name]={node};(isStandardFaceName(name)?presetNodes:customNodes)[name]={node};}
   const ext:any={specVersion:'1.0',humanoid:{humanBones}};
   if(p.faces.length)ext.expressions={...(Object.keys(presetNodes).length?{preset:presetNodes}:{}),...(Object.keys(customNodes).length?{custom:customNodes}:{})};
-  const json:any={asset:{version:'2.0',generator:'Anim Studio (Pose Editor)'},scene:0,scenes:[{nodes:roots}],nodes,extensionsUsed:['VRMC_vrm_animation'],extensions:{VRMC_vrm_animation:ext}};
+  const json:any={asset:motionAsset(p.derived?'edited':'created',p.sourceCredits,p.author),scene:0,scenes:[{nodes:roots}],nodes,extensionsUsed:['VRMC_vrm_animation'],extensions:{VRMC_vrm_animation:ext}};
   const glb=glbAdder(json,Buffer.alloc(0)),samplers:any[]=[],channels:any[]=[];
   const times=p.keys.map(k=>k.time);
   if(times[0]>0)times.unshift(0);

@@ -321,6 +321,18 @@ Anim Studio реагирует на действия самой Astra (выпо�
 
 Диагностика проверяет собственный TOML, объявленные состояния и доступность локальных клипов. «Команда отправлена» означает только запрос; «Astra сообщила о рабочем состоянии» появляется по логу движка. Если команда anim_play не активна, создай команды в разделе «Время суток» и перезапусти Astra. Рабочий тест не возвращает аватар в idle, если другой режим уже перехватил управление. При переключении модели, завершении работы или потере подтверждения состояние освобождается; Companion Life учитывает ограниченный по времени сигнал владения рабочей анимацией.
 
+## 1.6.5 test.1 — предметы в редакторе / experimental prop preview
+
+**Вкладка «Предметы» в редакторе поз (тест):** одна оригинальная розовая керамическая чашка (GLB, собственная простая геометрия, MIT). Она следует за реальной точкой кисти и нормализованным вращением выбранной руки. Выбери левую/правую кисть, видимость, локальное смещение в см, поворот в градусах и масштаб. Запиши отдельный ключ предмета; между видимыми ключами той же руки смещение/поворот/масштаб интерполируются, переключение руки/видимости дискретно. Отдельная дорожка и черновик сохраняются в редактируемом проекте, не затрагивая анимацию тела.
+
+«Хват кружки» меняет доступные кости пальцев и положение чашки; запиши ключ предмета, а при необходимости ключ тела/кисти отдельно. «Пример питья» создаёт отдельный четырёхсекундный проект с ориентировочным движением руки к голове и обратным движением. Контакт со ртом приблизителен (по костям головы/глаз, ограничению длины руки); подстрой положение и позу на своём аватаре. Нет коллизий предмета с одеждой/лицом и нет универсальной физики хвата.
+
+**Только предпросмотр:** стандартный VRMA сохраняет анимацию костей и лица, но не GLB предмет или его дорожку. Сохрани редактируемый проект для чашки. Нативное прикрепление предметов к кистям в Astra не подтверждено; существующий animpack contacts ставит предмет отдельно и направляет пальцы к точкам, а не гарантирует перенос чашки с рукой. Нативный тест отключён, ни чужие animpack/TOML, ни VRM, ни Companion Life не изменяются. Кнопка экспорта явно предупреждает о VRMA без предмета.
+
+**EN:** Experimental editor-only single original ceramic cup GLB. Select a hand, visibility, local centimetre offsets, rotation and scale, and independent prop keys. Interpolate visible transforms on the same hand; hand/visibility switches are discrete. Save the editable project to retain its prop track. Grip adjusts available finger joints; the four-second drinking example is a separate approximate, model-adapted arm pose with no collision or lip-contact guarantee. Standard VRMA exports body and face only. Native wrist attachment in Astra is unverified and disabled; no character pack, TOML, avatar or Companion Life files are modified.
+
+This is a manual prototype, not a workshop release.
+
 ## 1.6.4 — тестовые инструменты редактора / experimental tools
 
 **RU:** создание анимаций из ключевых поз (манипуляторы, IK, дорожки, история, пресеты, импорт VRMA), редактор эмоций и захват по фото/видео пока экспериментальные. Они доступны пользователям для тестирования, а не гарантируют идеальный результат на всех VRM. Не изменяют исходную модель или исходный ролик/изображение. Проверяй готовую VRMA на своём аватаре.
@@ -381,3 +393,65 @@ VRMA сохраняет стандартные и custom expressions по спе
 **Проекты и библиотека поз.** «Проекты» или Ctrl+S позволяют явно сохранить именованный редактируемый проект (в том числе незаписанный черновик, исходные ключи, длительность, переходы, выделение, камера и настройки рабочего места). «Сохранить копию» создаёт отдельный проект, «Открыть» восстанавливает авторские данные без изменения ранее экспортированных клипов. Фиксации восстанавливаются только если их мировые точки и ориентации соответствуют текущей модели; несовместимые снимаются, камера восстанавливается только в разумной области. Данные локальны, VRM/меш/путь модели не сохраняются. VRMA по-прежнему отдельный экспорт; перед закрытием можно сохранить проект для дальнейшего редактирования.
 
 «Библиотека поз»: сохрани всю текущую позу или выделенную группу костей, примени к другому проекту, переименуй или удали. «Отразить и применить» меняет левую/правую стороны и зеркалит нормализованные кватернионы, частичная поза меняет только соответствующие суставы. «Отразить выделенное» доступно прямо в редакторе. После применения запиши ключ.
+
+### Experimental test.2: local VRMA credits / Метаданные VRMA
+
+Новые VRMA содержат стандартное `asset.generator` и `asset.extras.animStudio` с версией инструмента и ссылкой на публичный репозиторий. Импортированные оригиналы остаются неизменными. При редактировании или конвертации отмечается именно операция, а не авторство. В редакторе поз можно добровольно ввести псевдоним автора (или автора правок при копировании); пустое поле не экспортируется. Поддерживаемые сведения об исходнике сохраняются в новой копии, без произвольных полей, путей или идентификаторов. В карточке анимации → «Настройки» → «Происхождение и авторство файла» показываются непроверенные сведения из файла. Никакой сетевой передачи или отслеживания.
+
+Newly generated VRMA files identify the tool and version via `asset.generator` and `asset.extras.animStudio`. Imported originals are unchanged. Edited/converted copies identify the operation, not authorship, and preserve recognized source credit fields. The optional author/edit contributor field stays blank unless entered. Animation settings → File origin and credits shows unverified file metadata. No network traffic or tracking.
+
+### Experimental test.3 / Работы сообщества
+
+Раздел «Анимации» → «Работы сообщества» загружает открытый каталог `FluffyTaill/astra-animation-library` только после явного нажатия «Загрузить каталог». Предпросмотр скачивает выбранный проверенный VRMA в ограниченную временную сессию и проигрывает на текущей модели без установки. Только «Добавить в мои анимации» сохраняет файл; «Применить» по-прежнему требуется для рабочего стола. Подлинность автора не утверждается: сведения/лицензия заявлены в каталоге, SHA-256 проверяет соответствие байтов опубликованной записи. Публичный просмотр и загрузка не требуют аккаунта.
+
+Каталог: `https://raw.githubusercontent.com/FluffyTaill/astra-animation-library/main/catalog.json`, JSON schemaVersion 1, до 1 МБ / 1000 записей. Самостоятельная VRMA 1.0 до 10 МиБ и 600 с, без моделей, внешних URI, текстур, сторонних расширений и неподдерживаемых каналов. Поддерживаемые лицензии CC0-1.0, CC-BY-4.0, CC-BY-SA-4.0. SHA-256, точный размер, структура GLB и длительность ключей проверяются до загрузки в 3D. Внешние ссылки авторов открываются только вручную; в ходе просмотра не загружаются.
+
+В карточке своей VRMA «Поделиться» создаёт только локальный ZIP (`animation.vrma`, `manifest.json`) после явного выбора лицензии, ввода псевдонима и подтверждения прав/согласия. Для публикации нужно самому прикрепить архив в форме GitHub; владелец репозитория рассматривает заявку. Плагин не отправляет файл, аватар, проект, учётные данные или токены, не создаёт issue автоматически. Весь механизм экспериментальный и независим от модерации каталога Astra.
+
+Community animations (experimental): explicit catalogue refresh, validated temporary VRMA preview on the current avatar, separate Add and Apply actions. Public catalogue/downloads require no login; GitHub account is only needed to submit voluntarily. The Share action creates a two-file local ZIP with explicit author/licence/rights consent. No automatic uploads or issue submissions. Entries and creator claims are unverified; hashes verify exact catalogue bytes, not identity. Strict standalone VRMA 1.0 subset, no external resources, up to 10 MiB/600 s, catalogue 1 MiB/1000 entries.
+
+### Experimental test.4 / Наборы анимаций сообщества
+
+В «Работах сообщества» записи с одинаковым `collection:{id,title}` сгруппированы. Открой набор, просмотри любую анимацию на своей модели, отметь нужные либо выбери добавить весь набор. Перед загрузкой показываются автор, лицензия и размер выбора. Все выбранные VRMA скачиваются и проверяются до регистрации; ошибка любого файла отменяет добавление новых клипов. Совпадающие уже добавленные SHA-256 не дублируются. Локальная регистрация использует отдельные уникальные имена и атомарную запись списка; рабочий набор не меняется до «Применить».
+
+В «Мои анимации» → «Поделиться набором» выбери 1–10 локальных VRMA, при желании введи название. Укажи автора и лицензию каждого клипа; одноимённые поля можно явно заполнить общей кнопкой, но согласие о правах подтверждается отдельно. ZIP не отправляется автоматически. Ограничения: 10 МиБ на VRMA, 20 МиБ на общий объём с манифестом и 20 МиБ на ZIP. Манифест набора: `schemaVersion:2`, `collection:{id,title}`, `entries` с обычными полями публичного каталога и `archiveFile:animations/<id>.vrma`; публичный путь `file` остаётся `animations/<id>/animation.vrma`. При модерации владелец переносит файл из `archiveFile` в `file`, публикует только обычные поля каталога (без `archiveFile`). Одиночная отправка сохраняет прежний формат, исходные VRMA не изменяются. В публичном каталоге `schemaVersion:1`, `entries` прежние, необязательный `collection` поддерживает старые записи.
+
+Collection support (experimental): optional `collection:{id,title}` groups catalogue v1 entries; drill down, preview independently, select or add whole collection with per-clip credit/licence. All selected files are verified before atomic local registration, duplicates skipped. No Apply until user chooses. Share collection (1–10 local VRMA, 10 MiB/file, 20 MiB ZIP and uncompressed total) requires per-item explicit author/licence/rights. Optional explicit batch fill never checks consent. Submission ZIP schema v2 has collection and entries with `archiveFile`; publisher maps those paths to public `file` and removes `archiveFile`. Single submission format unchanged. No uploads or automatic publication.
+
+### Experimental test.5 / Упрощённая заявка
+
+Выпуск тестовый. Плагин объясняет CC BY, CC BY-SA и CC0 простыми словами (официальные условия по ссылкам); CC BY подходит для собственной работы, но лицензия никогда не выбирается автоматически. Отправитель подтверждает права на каждый клип и корректность сведений. Плагин не изменяет ранее выданные лицензии или авторство. При прикреплении ZIP GitHub загружает его сразу, и файл может стать доступным по ссылке до отправки заявки. Заявка публична после отправки; каталог — после проверки. Модерация не подтверждает права и не освобождает от применимой юридической ответственности; спорные материалы могут быть сняты, прежние CC разрешения при соблюдении условий не отзываются.
+
+Мастер: создать локальный ZIP → открыть готовую форму GitHub (заголовок подставлен, дополнительные поля могут не заполняться) → самостоятельно подтвердить условия → приложить ZIP → отправить. Сведения каждого клипа уже в manifest.json; при необходимости один готовый блок текста можно скопировать. URL содержит только ограниченный публичный заголовок и краткий текст, не путь к файлу, не токен, не галочки. Передача файла и отправка заявки только вручную. Официальные условия: https://creativecommons.org/licenses/by/4.0/deed.ru, https://creativecommons.org/licenses/by-sa/4.0/deed.ru, https://creativecommons.org/publicdomain/zero/1.0/deed.ru .
+
+Публичные правила каталога: https://github.com/FluffyTaill/astra-animation-library/blob/main/CONTRIBUTING.md . GitHub о вложениях: https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/attaching-files .
+
+### 1.6.5 test.6 — Конструктор сцен (экспериментально)
+
+Анимации → «Сцены · Тест». Добавь 1–8 зарегистрированных VRMA, переставь их кнопками вверх/вниз, повтори или убери клип. Начало/конец — время в исходнике, пустой конец использует всю запись; скорость 0,25–3×. Переход перед очередным клипом 0,1–2 с добавляет плавный мост между концом и началом, не отнимая исходные кадры. Максимум 60 с всей сцены, файл источника до 10 МиБ, всего источники до 40 МиБ. Предпросмотр использует реальную скомпилированную VRMA на текущей модели; её можно сохранить как отдельный файл в «Мои анимации» или создать непосредственно без предпросмотра. Сохранить проект — сохранить только локальный рецепт (до 20), открыть и продолжить при наличии исходников. Исходные анимации, модели, рабочий набор и настройки остаются неизменными; Apply требуется отдельно.
+
+Сцена запекается в 30 кадров/с в нормализованной humanoid-системе; вращения смешиваются по кратчайшей дуге quaternion, таз и мимика плавно интерполируются. Кости без канала удерживают предыдущую позу, отсутствующая мимика возвращается к нулю; смещения таза в безопасном диапазоне. Физических IK-контактов между клипами, выравнивания ног, автоматической привязки реквизита или переноса произвольных дорожек взгляда нет. STEP/CUBICSPLINE и другие сложные кривые аппроксимируются при дискретизации; неподдерживаемые каналы предупреждаются. Проверь на своей модели. Рецепт при повторном открытии использует текущие версии исходников. Сведения об авторах, лицензиях и источниках сохраняются в метаданных сцены; публикация не автоматическая, права требуется соблюдать при распространении.
+
+Scene Builder (experimental): choose up to 8 registered VRMA clips, reorder/remove/repeat, trim, adjust playback speed and 0.1–2 s eased transitions (added between clips; source content not cut), max 60 s. Local recipe save/reopen, real current-model preview and separate VRMA export. Canonical 30 fps sampling, shortest-path rotations, smooth hips/face, carry missing body lanes and reset omitted face lanes. No automatic contact IK or props between clips; unsupported gaze/non-humanoid lanes omitted with warning, complex timing approximated. Sources and desktop pack untouched; explicit Apply later. Credits preserved, no automatic sharing.
+
+При повторной сборке из готовых сцен сохраняется до 32 записей происхождения; при превышении ограничение срабатывает вместо потери авторства. Для добровольной отправки сцены с известными исходниками CC BY-SA требуется CC BY-SA; сцена с CC BY не может быть выдана за CC0. Для иных исходников отправитель по-прежнему должен подтвердить разрешения и совместимость лицензий.
+
+### 1.6.5 test.7 — обновление каталога сообщества / community refresh
+
+По кнопке обновления используется отдельный официальный GitHub Contents API, при сетевой ошибке — резервный raw. Видны источник и время ответа; пустой резервный ответ не сбрасывает ранее загруженные работы. / Explicit refresh uses GitHub Contents API, with raw fallback on request failure. Displays source and response time; an empty fallback will not erase earlier results. No authentication or automatic requests.
+
+### 1.6.5 test.8 — разделы интерфейса / navigation
+
+Шесть разделов: Начало, Анимации, Сообщество, Автоматизация, Дополнительно, Лаборатория · ТЕСТ. В Лаборатории — создание, захват по фото/видео, мимика/предметы в редакторе и сцены; обычные движения и импорт отдельно. / Six focused sections, with experimental creation tools grouped in Laboratory · TEST.
+
+## 1.6.5 — библиотека сообщества и Лаборатория / Community library and Laboratory
+
+- Новый интерфейс: отдельные вкладки Анимации, Сообщество и Лаборатория.
+- Сообщество: каталог добровольных работ с проверкой SHA-256, 3D-предпросмотр на своей модели, добавление отдельных VRMA и наборов. «Поделиться» создаёт ZIP локально; заявка с явным согласием отправляется вручную через GitHub и проходит модерацию. Покупки, автоматические публикации и загрузки отсутствуют.
+- **Лаборатория — ТЕСТ:** редактор поз, фото/видео, лицо, предметы и конструктор сцен. Поддержка зависит от модели; фото/видео оценивают позу приблизительно, автоматические переходы сцен не гарантируют контакт стоп и предметов. Кружка/предметы доступны только в предпросмотре редактора; VRMA не содержит геометрию предмета. Исходные движения не перезаписываются при создании сцен.
+- Экспорт содержит сведения об инструменте и добровольное авторство; исходное авторство сохраняется.
+
+- Focused sections: Animations, Community and Laboratory.
+- Community: voluntary catalogue with SHA-256 validation, avatar preview, individual VRMA and collection downloads. Share creates a local ZIP; submission and consent are manual on GitHub and catalogue inclusion requires moderation. No automatic uploads or publishing.
+- **Laboratory — TEST:** pose editor, photo/video, expressions, props and scene builder. Compatibility depends on the avatar; pose estimates and transitions are approximate, with no guaranteed foot/prop contact. Props including the cup are editor-preview only and not embedded in VRMA. Scene export preserves original motions.
+- Exports carry tool metadata and optional author credit; source credits are preserved.

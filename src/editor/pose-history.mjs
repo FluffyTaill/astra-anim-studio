@@ -1,6 +1,6 @@
 // Transactional, bounded history. A snapshot of actual authored state is kept
 // only if a gesture changed it. Selections/tools restore with an actual edit.
-const signature=s=>JSON.stringify([s.title,s.duration,s.tracks||s.keys,s.draft,s.draftDirty,s.bakeEnabled,s.pins]);
+const signature=s=>JSON.stringify([s.title,s.author||"",s.sourceCredits||null,s.duration,s.tracks||s.keys,s.draft,s.draftDirty,s.bakeEnabled,s.pins,s.propTrack||[],s.propDraft||null,!!s.propDirty]);
 const bytes=s=>JSON.stringify(s).length*2;
 export function createPoseHistory({maxEntries=80,maxBytes=32*1024*1024}={}){
  let undo=[],redo=[],pending=null;
@@ -18,8 +18,8 @@ export function createPoseHistory({maxEntries=80,maxBytes=32*1024*1024}={}){
   record(stateBefore,stateAfter,label,baseline=stateBefore){pending=null;if(signature(stateBefore)===signature(stateAfter))return false;
    let first=stateBefore;
    // draft edits since the latest clean timeline state, not older authored keys.
-   if(stateBefore.draftDirty){const trackSig=JSON.stringify(stateBefore.tracks||stateBefore.keys);
-    while(undo.length){const old=undo.at(-1).state;if(JSON.stringify(old.tracks||old.keys)!==trackSig||old.duration!==stateBefore.duration||old.at!==stateBefore.at||old.title!==stateBefore.title)break;
+   if(stateBefore.draftDirty){const trackSig=JSON.stringify([stateBefore.tracks||stateBefore.keys,stateBefore.propTrack||[],stateBefore.propDraft||null,!!stateBefore.propDirty]);
+    while(undo.length){const old=undo.at(-1).state;if(JSON.stringify([old.tracks||old.keys,old.propTrack||[],old.propDraft||null,!!old.propDirty])!==trackSig||old.duration!==stateBefore.duration||old.at!==stateBefore.at||old.title!==stateBefore.title||old.author!==stateBefore.author||JSON.stringify(old.sourceCredits)!==JSON.stringify(stateBefore.sourceCredits))break;
      first=undo.pop().state;if(!first.draftDirty)break;}
    }
    if(first.draftDirty)first=baseline;put(undo,{state:first,label});redo=[];trim();return true;

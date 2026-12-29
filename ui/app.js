@@ -289,6 +289,24 @@ async function clearFaceKeys(id) {
   await refresh();
 }
 
+// The contents of a VRMA are claims made by the file, never verified identity.
+async function showAnimationMetadata(el,id){
+ if(!el.open||el.dataset.loaded)return;el.dataset.loaded="1";
+ const target=el.querySelector(".anim-metadata-body"),ru=lang==="ru";
+ target.textContent=ru?"Читаю метаданные…":"Reading metadata…";
+ try{
+  const r=await call("animationMetadata",{id});if(!el.isConnected)return;
+  if(!r?.available){target.textContent=ru?"Метаданные VRMA недоступны для этого файла.":"VRMA metadata is unavailable for this file.";return;}
+  const labels=ru?{generator:"Программа из файла",copyright:"Авторские права",author:"Автор (указан в файле)",creator:"Создатель (указан в файле)",credits:"Благодарности / credits",contributor:"Автор правок (указан в файле)"}:{generator:"File generator",copyright:"Copyright",author:"Author (file claim)",creator:"Creator (file claim)",credits:"Credits",contributor:"Edit contributor (file claim)"};
+  target.replaceChildren();function line(k,v){if(!v)return;const d=document.createElement("div"),b=document.createElement("b");b.textContent=k+": ";d.append(b,document.createTextNode(v));target.append(d);}
+  if(r.tool){line(ru?"Метка инструмента":"Tool label",[r.tool,r.version].filter(Boolean).join(" · "));line(ru?"Операция из файла":"File operation",({created:ru?"Создано":"Created",edited:ru?"Отредактировано":"Edited",converted:ru?"Конвертировано":"Converted"})[r.operation]||r.operation);line(ru?"Репозиторий инструмента":"Tool repository",r.sourceUrl);}
+  for(const [k,v] of Object.entries(r.fields||{}))line(labels[k]||k,v);
+  for(const [i,source] of (r.sourceCredits||[]).entries()){line(ru?"Сведения об исходнике":"Source credit",String(i+1));for(const [k,v] of Object.entries(source))line(labels[k]||k,v);}
+  for(const [i,source] of (r.sceneSources||[]).entries()){line(ru?"Клип сцены":"Scene source",source.title);if(source.license)line(ru?"Лицензия":"Licence",source.license);for(const credit of source.credits||[])for(const [k,v] of Object.entries(credit))line(labels[k]||k,v);}
+  if(!target.children.length)line(ru?"Сведения":"Details",ru?"Файл не содержит известных сведений об авторе или инструменте.":"No recognized creator or tool metadata in this file.");
+  const note=document.createElement("p");note.className="muted";note.textContent=ru?"Метки из файла не проверены и могут быть изменены. Метка инструмента не доказывает авторство; автор указывается добровольно.":"File claims are unverified and editable. A tool label does not prove authorship; author credit is optional.";target.append(note);
+ }catch{target.textContent=ru?"Не удалось прочитать метаданные.":"Could not read metadata.";delete el.dataset.loaded;}
+}
 function animRow(a) {
   const w=a.idle?.weight??.15,open=openAnim===a.id;
   const canPreview=a.kind!=="glb";
@@ -296,7 +314,7 @@ function animRow(a) {
     <div class="anim-head" onclick="toggleAnim('${a.id}')">
       <div class="anim-name"><div class="name">${esc(a.title)}</div>
         <div class="meta">${esc(a.kind.toUpperCase())} · ${a.duration||"?"} ${T("sec")} · <span class="anim-status ${a.enabled?"active":""}">${GT(a.enabled?"available":"unavailable")}</span></div>
-        <div class="meta anim-when-summary">${esc(animSummary(a))}</div></div>
+        <div class="meta anim-when-summary">${esc(animSummary(a))}</div>${a.community?.collection?`<div class="meta">${cText("Набор: ","Collection: ")}${esc(a.community.collection.title)}</div>`:""}</div>
       <div class="row anim-main-actions" onclick="event.stopPropagation()">
       <button class="catalog-star ${a.favorite?"on":""}" aria-label="${CT("fav")}" aria-pressed="${!!a.favorite}" title="${CT("fav")}" onclick="catalogFavorite('${a.id}')">${a.favorite?"★":"☆"}</button>
       ${canPreview?`<button class="btn primary" onclick="openReadOnlyPreview('${a.id}')">${GT("preview")}</button>`:`<button class="btn" onclick="guideDesktop('${a.id}')" ${busy?"disabled":""}>${GT("desktop")}</button>`}
@@ -304,6 +322,7 @@ function animRow(a) {
       </div>
     </div>
     ${open?`<div class="anim-body guide-anim-body">
+      ${a.kind==="vrma"||a.kind==="fbx"?`<details class="guide-playwhen anim-metadata" ontoggle="showAnimationMetadata(this,'${a.id}')"><summary>${lang==="ru"?"Происхождение и авторство файла":"File origin and credits"}</summary><div class="anim-metadata-body" style="overflow-wrap:anywhere;white-space:normal"></div></details>`:""}
       <label class="guide-enable"><input type="checkbox" ${a.enabled?"checked":""} onchange="upd('${a.id}',{enabled:this.checked})"> ${GT("enable")}</label>
       <div class="guide-playwhen"><label class="guide-enable"><input type="checkbox" ${a.base?"checked":""} ${st.basePack?"":"disabled"} onchange="upd('${a.id}',{base:this.checked})"> ${T("inPack")}</label><p class="muted">${lang==="ru"?"Нужно для запуска из Companion Life и команд Astra. После изменения нажми «Применить».":"Required for Companion Life and Astra commands. Apply after changing."}</p>${!st.basePack&&st.ownPackable?`<button class="btn" onclick="makeOwnPack()">${T("ownPackBtn")}</button>`:""}</div>
       <div class="guide-playwhen"><h3>${GT("when")}</h3><p class="muted">${GT("whenHint")}</p>
@@ -326,8 +345,10 @@ function animRow(a) {
       </div>
       </div>
       <div class="guide-motion-actions">
+      ${a.kind==="vrma"&&!a.community?`<button class="btn" onclick="shareCommunityAnimation('${a.id}')">${cText("Поделиться","Share")}</button>`:""}
+      ${a.community?`<small class="muted">${cText("Сообщество: ","Community: ")}${esc(a.community.author)} · ${esc(a.community.license)}</small>`:""}
       ${canPreview?`<button class="btn primary" onclick="openEditor('${a.id}')">${GT("edit")}</button>`:""}
-      ${["vrma","fbx"].includes(a.kind)?`<button class="btn" onclick="guideCreate('${esc(a.id)}')">${lang==="ru"?"Открыть в редакторе поз":"Open in pose editor"}</button>`:""}
+      ${["vrma","fbx"].includes(a.kind)?`<button class="btn" onclick="guideLabEdit('${esc(a.id)}')">${lang==="ru"?"Лаборатория · ТЕСТ":"Laboratory · TEST"}</button>`:""}
       ${canPreview?`<button class="btn" onclick="guideDesktop('${a.id}')" ${busy?"disabled":""}>${GT("desktop")}</button>`:""}
       </div>
       ${canPreview?`<p class="muted guide-edit-hint">${GT("editHint")}</p>`:""}

@@ -8,7 +8,7 @@ for(const [f,size] of [['tasks-vision-0.10.35.tgz',10231005],['pose_landmarker_f
 const html=`<!DOCTYPE html><html><head><style>body{margin:0;--text:#e9e9ee;--muted:#a9acb8;--card:#252835;--raised:#393d4a;--line:#4c5060;--line2:#4c5060;--accent:#956cf8;--accent-soft:#4a356e;--accent-text:#ddd0fc}button{background:#393d4a;color:white;border:1px solid #67697a;border-radius:4px}button.primary{background:#7444bc}#parent{height:100vh;position:relative;}button,input,select{font:inherit}</style></head><body><main id="parent"></main><script type=module>
 import {openPoseCapture} from './capture.mjs';window.trace={online:0,native:0,offline:[],source:[],cancel:0,polls:0};
 const total=10231005+9398198;const status=(state,phase='',done=0,error='')=>({state,phase,done,total,error});
-window.setup=status('idle');window.behavior='throw';window.nativeBehavior='cancel';window.statusMode='wrapped';window.probeVersion='1.6.4';const envelope=s=>({content:[{type:'text',text:JSON.stringify({resultJson:JSON.stringify({protocol:'anim-capture-setup/2',backend:probeVersion,setup:s})})}]});
+window.setup=status('idle');window.behavior='throw';window.nativeBehavior='cancel';window.statusMode='wrapped';window.probeVersion='1.6.5';const envelope=s=>({content:[{type:'text',text:JSON.stringify({resultJson:JSON.stringify({protocol:'anim-capture-setup/2',backend:probeVersion,setup:s})})}]});
 const sleep=t=>new Promise(r=>setTimeout(r,t));window.open=()=>{window.handle=openPoseCapture({parent:document.querySelector('#parent'),lang:'en',probeSetup:()=>envelope(setup),getSetup:()=>{trace.polls++;return statusMode==='invalid'?{data:[{text:'PRIVATE-STATUS-BODY',token:'secret-token'}]}:envelope(setup);},startSetup:async()=>{trace.online++;
  if(behavior==='throw')throw Error('HTTP 403 blocked native download');
  if(behavior==='invalid'){setup=status('idle');return {data:[{text:'PRIVATE-ACTION-BODY'}]};}
@@ -63,7 +63,7 @@ createDetector:async()=>({detect:async()=>({}),close(){}}),retarget:()=>({}),onC
   const log=await history.inputValue();assert.match(log,/captureSetupV2Start invalid/);assert.match(log,/captureSetupV2Probe idle.*backend=1\.6\.2-test\.3/);assert.doesNotMatch(log,/PRIVATE|secret-token/);
   await modal.locator('[data-ac=setup-copy-diag]').click();await modal.locator('[data-setup-copy-result]').getByText(/Text selected|Diagnostics copied/).waitFor();
   // Independent status check is authoritative if action returned no payload.
-  await page.evaluate(()=>{behavior='recover';statusMode='wrapped';probeVersion='1.6.4';});await setupBtn.click();
+  await page.evaluate(()=>{behavior='recover';statusMode='wrapped';probeVersion='1.6.5';});await setupBtn.click();
   await status.getByText('Local recognition is installed.',{exact:true}).waitFor();await modal.locator('[data-ac=setup-refresh]').click();await page.waitForFunction(()=>document.querySelector('[data-setup-probe-warning]').hidden);
   assert(await modal.evaluate(e=>e.scrollWidth<=e.clientWidth+2));assert.deepEqual(errors,[]);assert(requests.every(x=>x.startsWith('http://capture.test/')||x.startsWith('blob:')));
   console.log('PASS actual Chromium setup lifecycle: sticky native 403 across idle polls, explicit idle/no-start error, no modal/media rebuild, official source enum/copy fallback, native picker cancel/success, pending online stage+MB progress, browser offline exact-size gating, nested V2 mixed envelope, diagnostics privacy, status recovery after empty action, probe mismatch/recovery, no external traffic');

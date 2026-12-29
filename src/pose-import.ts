@@ -73,7 +73,7 @@ function sample(tr:Track,t:number):V {
   return tr.convert(v);
 }
 
-export function importPoseVrma(bytes:Buffer,options:{title:string,maxKeys?:number,start?:number,end?:number,speed?:number,sourceKind?:string}) {
+export function decodePoseSampler(bytes:Buffer) {
   const {json:j,bin}=parse(bytes);
   const x=j.extensions?.VRMC_vrm_animation,anim=j.animations[0],human=x?.humanoid?.humanBones;
   if(!x||!['1.0','1.0-draft'].includes(x.specVersion)||!human||typeof human!=='object'||Array.isArray(human))FAIL('VRMC_vrm_animation humanoid extension is required');
@@ -163,6 +163,13 @@ export function importPoseVrma(bytes:Buffer,options:{title:string,maxKeys?:numbe
   if(!tracks.length)FAIL('no editable supported humanoid or expression tracks');
   if(new Set([...POSE_FACES,...tracks.filter(t=>t.kind==='face').map(t=>t.name)]).size>POSE_LIMITS.maxExpressions)FAIL('expression channel limit exceeded; use original clip');
   if(!Number.isFinite(sourceDuration)||sourceDuration<=0)FAIL('empty clip');
+  // Canonical sampler is shared with Scene Builder. Missing channels are not filled
+  // here: the pose editor uses neutral, while scene composition can carry a pose.
+  return {tracks,sourceDuration,warnings,unsupported,nonlinear,sourceTrackCount:anim.channels.length,get clippedFace(){return clippedFace;},sampleAt(t:number){if(!Number.isFinite(t)||t<0||t>sourceDuration+.00001)FAIL('sample time outside source');return tracks.map(tr=>sample(tr,t));}};
+}
+
+export function importPoseVrma(bytes:Buffer,options:{title:string,maxKeys?:number,start?:number,end?:number,speed?:number,sourceKind?:string}) {
+  const decoded=decodePoseSampler(bytes),{tracks,sourceDuration,warnings,unsupported,nonlinear,sourceTrackCount}=decoded;
   const start=options.start??0,requestedEnd=options.end??sourceDuration,end=Math.min(requestedEnd,sourceDuration);
   if(typeof start!=='number'||typeof requestedEnd!=='number'||!Number.isFinite(start)||!Number.isFinite(requestedEnd)||start<0||requestedEnd>sourceDuration+.005||end-start<.009||end-start>60.00001)FAIL('select a valid source range no longer than 60 seconds');
   const sourceLength=end-start;
@@ -179,7 +186,7 @@ export function importPoseVrma(bytes:Buffer,options:{title:string,maxKeys?:numbe
   const sampleTimes=Array.from({length:ticks+1},(_,i)=>i/100);
   if(lastTick>ticks)sampleTimes.push(duration);
   const values=sampleTimes.map(t=>tracks.map(tr=>sample(tr,start+Math.min(t/active,1)*sourceLength)));
-  if(clippedFace)warnings.add('Expression weights outside 0–1 were clamped.');
+  if(decoded.clippedFace)warnings.add('Expression weights outside 0–1 were clamped.');
   const score=(a:number,b:number,c:number)=>{
     const u=(sampleTimes[c]-sampleTimes[a])/(sampleTimes[b]-sampleTimes[a]);
     let rot=0,hipErr=0,faceErr=0;
@@ -221,5 +228,5 @@ export function importPoseVrma(bytes:Buffer,options:{title:string,maxKeys?:numbe
   });
   const title=[...String(options.title??'Imported animation').replace(/[\u0000-\u001f\u007f-\u009f]/g,' ').trim()].slice(0,80).join('')||'Imported animation';
   validatePoseCreate({title,duration,keys});
-  return {title,duration,keys,diagnostics:{sourceDuration,sourceStart:start,sourceEnd:end,sourceTrackCount:anim.channels.length,editableTracks:tracks.length,unsupportedTracks:unsupported,authoredKeyCount:keys.length,sampleCount:sampleTimes.length,budgetLimited,rotationErrorDeg,hipsError,faceError,warnings:[...warnings],approximation:'Measured on a 0.01 s grid, not a continuous error guarantee.'}};
+  return {title,duration,keys,diagnostics:{sourceDuration,sourceStart:start,sourceEnd:end,sourceTrackCount,editableTracks:tracks.length,unsupportedTracks:unsupported,authoredKeyCount:keys.length,sampleCount:sampleTimes.length,budgetLimited,rotationErrorDeg,hipsError,faceError,warnings:[...warnings],approximation:'Measured on a 0.01 s grid, not a continuous error guarantee.'}};
 }

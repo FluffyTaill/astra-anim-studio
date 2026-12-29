@@ -215,7 +215,7 @@ assert(calls.includes('apply'));
 I.saveDb(beforeEmpty);
 await frame.locator('.guide-nav').getByRole('button',{name:'Начало',exact:true}).click();
 const beforeSource=I.loadDb().anims.length;
-await frame.getByRole('button',{name:'Где скачать ещё',exact:true}).click();
+await frame.locator('.guide-nav').getByRole('button',{name:'Сообщество',exact:true}).click();await frame.getByRole('tab',{name:'Где скачать ещё',exact:true}).click();
 assert.equal(await frame.locator('.catalog-source-card').count(),14);
 assert.equal(await frame.locator('#catalog-query').count(),0);
 assert.match(await frame.locator('[data-motion-source=mooncat]').innerText(),/Бесплатная проба/);
@@ -250,7 +250,7 @@ assert(I.loadDb().anims.some(a=>a.title==='Downloaded external fixture'));
 const creatorOriginal=fs.readFileSync(path.join(studio,"clips","orig","test.vrma"));
 const creatorBefore=I.loadDb().anims.length;
 await frame.locator('.guide-nav').getByRole('button',{name:'Анимации',exact:true}).click();
-await frame.getByRole('button',{name:'Создать анимацию',exact:true}).click();
+await frame.locator('.guide-nav').getByRole('button',{name:/Лаборатория/}).click();await frame.getByRole('tab',{name:'Создание и редактор'}).click();await frame.getByRole('button',{name:'Создать анимацию',exact:true}).click();
 const pose=frame.locator('.pose-shell');
 await pose.locator('[data-a=save]:enabled').waitFor({timeout:30000});
 assert.equal(await pose.locator('.pose-key').count(),2);assert(await pose.evaluate(()=>window.__poseCreator.selected.length===1));
@@ -478,7 +478,7 @@ await store.locator('[data-store-name]').fill('Full pose regression');await stor
 await store.locator('[data-store=close]').click();
 await pose.locator('[data-a=projects]').click();await store.locator('[data-store=save]').click();await store.getByText('Проект сохранён отдельно от VRMA.',{exact:true}).waitFor();
 await store.locator('[data-store=close]').click();await pose.locator('[data-a=close]').click();await pose.waitFor({state:'detached'});
-await frame.getByRole('button',{name:'Создать анимацию',exact:true}).click();await pose.locator('[data-a=save]:enabled').waitFor({timeout:30000});await pose.locator('[data-a=projects]').click();await store.locator('.pose-store-row').first().waitFor();await store.locator('.pose-store-row').first().locator('[data-store=open]').click();await store.waitFor({state:'detached'});
+await frame.locator('.guide-nav').getByRole('button',{name:/Лаборатория/}).click();await frame.getByRole('tab',{name:'Создание и редактор'}).click();await frame.getByRole('button',{name:'Создать анимацию',exact:true}).click();await pose.locator('[data-a=save]:enabled').waitFor({timeout:30000});await pose.locator('[data-a=projects]').click();await store.locator('.pose-store-row').first().waitFor();await store.locator('.pose-store-row').first().locator('[data-store=open]').click();await store.waitFor({state:'detached'});
 assert.equal(await pose.evaluate(()=>JSON.stringify(window.__poseCreator.keys)),projectBefore.keys);assert.equal(await pose.evaluate(()=>JSON.stringify(window.__poseCreator.draft)),projectBefore.draft);assert.equal(await pose.evaluate(()=>window.__poseCreator.time),projectBefore.time);assert(await pose.locator('[data-a=save]').isDisabled(),'unrecorded draft survived');
 await pose.locator('[data-a=presets]').click();const partial=store.locator('.pose-store-row').filter({hasText:'Часть'});await partial.locator('[data-rename-title]').fill('Arm renamed');await partial.locator('[data-store=rename]').click();await partial.locator('[data-rename-title]').waitFor();await partial.locator('[data-store=mirror]').click();await store.waitFor({state:'detached'});assert(await pose.evaluate(()=>{const p=window.__poseCreator.draft.bones;return Math.abs(p.rightUpperArm[2]+p.leftUpperArm[2])<1e-5}),'partial mirrored pose applies to opposite arm in new editor');
 await pose.locator('[data-a=undo]').click();assert.equal(await pose.evaluate(()=>JSON.stringify(window.__poseCreator.draft)),projectBefore.draft);
@@ -516,7 +516,7 @@ assert(fs.existsSync(path.join(ownPack,'clips','anim-studio',created.clipFile||c
 // from origin and correctly disables translation (no silently jumping offset).
 const centered=JSON.parse(JSON.stringify(vrm));centered.nodes[hips].translation=[0,.8,0];centered.nodes[mi].translation=[0,.8,0];for(const prefix of ['left','right'])centered.nodes[humanBones[prefix+'Foot'].node].translation=[0,-.35,0];
 const fixtureBin=Buffer.from(new Float32Array([-.45,-.7,0,.45,-.7,0,0,.8,0]).buffer),centeredFile=path.join(ch,'fixture-centered.vrm');fs.writeFileSync(centeredFile,I.writeGlb(centered,fixtureBin));
-await frame.getByRole('button',{name:'Создать анимацию',exact:true}).click();await pose.locator('[data-a=save]:enabled').waitFor({timeout:30000});
+await frame.locator('.guide-nav').getByRole('button',{name:/Лаборатория/}).click();await frame.getByRole('tab',{name:'Создание и редактор'}).click();await frame.getByRole('button',{name:'Создать анимацию',exact:true}).click();await pose.locator('[data-a=save]:enabled').waitFor({timeout:30000});
 await pose.locator('.ed-model-input').setInputFiles(centeredFile);await pose.locator('[data-a=crouch]:enabled').waitFor({timeout:30000});await page.setViewportSize({width:1200,height:850});
 assert(await pose.evaluate(()=>window.__poseCreator.hipReady));
 await pose.locator('[data-p=title]').fill('Planted crouch regression');

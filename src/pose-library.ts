@@ -3,8 +3,10 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {plainCredit, cleanSourceCredits} from './vrma-metadata';
 import {POSE_BONES,POSE_LIMITS} from './posecreate';
 import {validExpressionName,MAX_EXPRESSIONS,expressionChannelCount} from './expression-names.mjs';
+import {validateProp,validatePropTrack} from './editor/pose-props.mjs';
 const bones=new Set(POSE_BONES),limbs=new Set(['leftHand','rightHand','leftFoot','rightFoot']);
 const MAX_BYTES=16*1024*1024, LIMIT={project:32,preset:256};
 type Kind='project'|'preset';
@@ -86,7 +88,7 @@ function cleanTracks(raw:any,duration:number,keys:any[]):any{
   return out;
 }
 function cleanProject(x:any):any{
-  const p=fields(x,['title','duration','keys','at','selection','draft','draftDirty','bakeEnabled','pins','camera','workspace','tracks'],'project');
+  const p=fields(x,['title','duration','keys','at','selection','draft','draftDirty','bakeEnabled','pins','camera','workspace','tracks','propTrack','propDraft','author','sourceCredits'],'project');
   const duration=num(p.duration,3,60,'duration'),at=num(p.at,0,duration,'playhead');
   if(!Array.isArray(p.keys)||p.keys.length<2||p.keys.length>POSE_LIMITS.maxKeys)return bad('key count');
   let prev=-1;
@@ -98,7 +100,11 @@ function cleanProject(x:any):any{
     return {time,...pose(rest),...(ease===undefined?{}:{ease:one(ease,['linear','smooth','hold'],'key ease')})};
   });
   const out:any={title:title(p.title),duration,keys,at};
+  if(p.author!==undefined)out.author=plainCredit(p.author,120);
+  if(p.sourceCredits!==undefined)out.sourceCredits=cleanSourceCredits(p.sourceCredits);
   if(p.tracks!==undefined)out.tracks=cleanTracks(p.tracks,duration,keys);
+  if(p.propTrack!==undefined)out.propTrack=validatePropTrack(p.propTrack,duration);
+  if(p.propDraft!==undefined)out.propDraft=validateProp(p.propDraft);
   if(p.selection!==undefined){
     if(!Array.isArray(p.selection)||p.selection.length>bones.size||new Set(p.selection).size!==p.selection.length||!p.selection.every(b=>bones.has(b)))return bad('selection');
     out.selection=Array.from(p.selection);

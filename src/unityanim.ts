@@ -11,6 +11,7 @@
 // The upper arm and upper leg keep a small measured frame (A, B) around their muscles. Right-side
 // bones are the left ones mirrored. Error against the reference: < 1.5° for the torso, shoulders,
 // arms and legs; a few degrees for hands and feet.
+import {motionAsset} from "./vrma-metadata";
 import * as zlib from "node:zlib";
 
 type Q = [number, number, number, number];
@@ -231,7 +232,7 @@ export function animToVrma(anim: Anim, { glbAdder, writeGlb, fps = 30, still = 3
   // a pose (one frame) becomes a short clip; `still` seconds long when asked
   const length = anim.length > 0.05 ? anim.length : Math.max(still, 1 / fps);
   const frames = Array.from({ length: Math.max(2, Math.round(length * fps) + 1) }, (_, i) => Math.min(length, i / fps));
-  const json: any = { asset: { version: "2.0", generator: "Anim Studio (unity .anim → vrma)" }, scene: 0, scenes: [{ nodes: [0] }], nodes };
+  const json: any = { asset: motionAsset("converted"), scene: 0, scenes: [{ nodes: [0] }], nodes };
   const glb = glbAdder(json, Buffer.alloc(0));
   const time = glb.add(frames, "SCALAR", true);
   const samplers: any[] = [], channels: any[] = [];

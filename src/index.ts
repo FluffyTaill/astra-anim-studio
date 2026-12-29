@@ -23,7 +23,12 @@ import { plugin, s, tool } from "astra-plugin-sdk";
 import { FX_SPRITES } from "./fx_sprites";
 import STICKER_PS from "./sticker.ps1";
 import { unitypackageAnims, parseAnim, animToVrma, movedBones } from "./unityanim";
+import {createCommunityLibrary, makeCommunityShare, makeCommunityCollection, parseCommunityCatalog, validateCommunityVrma, boundedCommunityFetch, COMMUNITY_REPO, COMMUNITY_FORM} from "./community-library";
+import {motionAsset, motionMetadata, creditsFromFile, cleanSourceCredits, plainCredit} from "./vrma-metadata";
+import {compileScene,cleanSceneSpec,SCENE_LIMITS} from "./scene-builder";
+import {createSceneProjects} from "./scene-projects";
 import { createPoseLibrary } from "./pose-library";
+import { posePropNativeStatus } from "./pose-prop-native";
 import { createPoseExpressionProfiles } from "./pose-expression-profile";
 import { poseToVrma, validatePoseCreate, POSE_BONES, POSE_FACES, POSE_LIMITS } from "./posecreate";
 import { importPoseVrma } from "./pose-import";
@@ -45,10 +50,14 @@ import WORK_CODE_GLB from "../assets/props/code.glb";
 var CFG = import_node_path.join(process.env.APPDATA || "", "astra", "astra", "config");
 var PACK_ROOT = import_node_path.join(CFG, "companion", "pack");
 var STUDIO = import_node_path.join(PACK_ROOT, "animpacks", "anim-studio");
+const community=createCommunityLibrary((url,opts)=>fetch(url,opts));
+const communityBlobTokens=new Map();
 var CLIPS = import_node_path.join(STUDIO, "clips");
 var ORIG = import_node_path.join(CLIPS, "orig");
 var DB_PATH = import_node_path.join(STUDIO, "studio.json");
 const poseLibrary = createPoseLibrary(STUDIO);
+const sceneProjects=createSceneProjects(STUDIO);
+const sceneSessions=new Map();
 const poseExpressionProfiles = createPoseExpressionProfiles(STUDIO,editorModel);
 const captureAssets=createCaptureAssets(import_node_path.join(process.env.APPDATA||"", "astra","anim-studio-capture","0.10.35"));
 const captureBlobTokens=new Set();
@@ -65,7 +74,7 @@ var PERIOD_HOURS = { morning: [5, 12], day: [12, 18], evening: [18, 24], night: 
 // as its transport UiCallResult, discarding the normal payload. Keep setup
 // status nested in a versioned envelope; never expose "error" at top level.
 const CAPTURE_SETUP_PROTOCOL="anim-capture-setup/2";
-const CAPTURE_SETUP_BUILD="1.6.4";
+const CAPTURE_SETUP_BUILD="1.6.5";
 const CAPTURE_SETUP_TOTAL=CAPTURE_SDK.size+CAPTURE_MODEL.size;
 function captureSetupMessage(error){
   let text=String(error?.message||error||"").replace(/[\u0000-\u001f\u007f]/g," ");
@@ -817,7 +826,7 @@ function fbxToVrma(b, { inplace }) {
   };
   walk(hips);
 
-  const json = { asset: { version: "2.0", generator: "Anim Studio (fbx → vrma)" }, scene: 0, scenes: [{ nodes: [0] }], nodes };
+  const json = { asset: motionAsset("converted"), scene: 0, scenes: [{ nodes: [0] }], nodes };
   const glb = glbAdder(json, Buffer.alloc(0));
   const time = glb.add(frames, "SCALAR", true);
   const samplers = [], channels = [];
@@ -1057,7 +1066,8 @@ function vrmaEdit(b, { expr, exprWeight = 1, fingers = 0, mirror, trim, bones, f
   }
   const scene = json.scenes?.[json.scene || 0]?.nodes || [];
   const roots = [...new Set([...scene, ...[...exprs.values()].map((tr) => tr.node)])];
-  const out = { asset: { version: "2.0", generator: "Anim Studio" }, scene: 0, scenes: [{ nodes: roots }], nodes };
+  const asset=motionAsset("edited",creditsFromFile(json));const sceneSources=motionMetadata(json).sceneSources;if(sceneSources?.length)asset.extras.animStudio.sceneSources=sceneSources;
+  const out = { asset, scene: 0, scenes: [{ nodes: roots }], nodes };
   const glb = glbAdder(out, Buffer.alloc(0));
   const samplers = [], channels = [];
   const inputs = new Map();
@@ -3483,9 +3493,7 @@ function editorCreate(p) {
 // the exact materialized clip used by Astra (which already contains applied
 // mirror/trim/offset/fingers/in-place settings). FBX is available here only
 // when the existing editor has already produced a real VRMA clip.
-function poseImportFile(a) {
-  if(!a || !["vrma","fbx"].includes(a.kind))return null;
-  const valid=(dir,name)=>{
+function registeredVrmaFile(dir,name){
     if(typeof name!=="string"||!name||name.includes("/")||name.includes("\\")||name.includes("..")||!name.toLowerCase().endsWith(".vrma"))return null;
     const file=import_node_path.join(dir,name);
     try {
@@ -3494,11 +3502,56 @@ function poseImportFile(a) {
       const real=import_node_fs.realpathSync(file),base=import_node_fs.realpathSync(dir);
       return import_node_path.dirname(real)===base?file:null;
     } catch {return null;}
-  };
-  const effective=valid(CLIPS,a.clipFile||clipFileOf(a));
+}
+function poseImportFile(a) {
+  if(!a || !["vrma","fbx"].includes(a.kind))return null;
+  const effective=registeredVrmaFile(CLIPS,a.clipFile||clipFileOf(a));
   if(effective)return effective;
-  if(a.kind==="vrma"&&!a.inplace&&!touchedUp(a))return valid(ORIG,a.file);
+  if(a.kind==="vrma"&&!a.inplace&&!touchedUp(a))return registeredVrmaFile(ORIG,a.file);
   return null;
+}
+// Only registered, bounded GLB JSON headers; no need to read binary data for credits.
+function registeredCreditJson(file){
+ if(!file)return null;let fd;
+ try{fd=import_node_fs.openSync(file,import_node_fs.constants.O_RDONLY|(import_node_fs.constants.O_NOFOLLOW||0));const st=import_node_fs.fstatSync(fd),head=Buffer.alloc(20);if(!st.isFile()||st.size>64*1024*1024||import_node_fs.readSync(fd,head,0,20,0)!==20||head.readUInt32LE(0)!==0x46546c67||head.readUInt32LE(4)!==2||head.readUInt32LE(16)!==0x4e4f534a)return null;const length=head.readUInt32LE(12);if(length<2||length>4*1024*1024||length>st.size-20)return null;const bytes=Buffer.alloc(length);let got=0;while(got<length){const n=import_node_fs.readSync(fd,bytes,got,length-got,20+got);if(!n)return null;got+=n;}return JSON.parse(bytes.toString("utf8"));}catch{return null;}finally{if(fd!==undefined)import_node_fs.closeSync(fd);}
+}
+function originalCredits(a){return cleanSourceCredits([...(a.community?[{author:a.community.author,credits:`Community catalogue licence: ${a.community.license}`}]:[]),...creditsFromFile(registeredCreditJson(registeredVrmaFile(ORIG,a.file)))]);}
+// Transactional library registration: all requested bytes were independently verified
+// before this function. Do not write pack or overwrite a pre-existing filename.
+function commitCommunityClips(verified,revision){
+  let originalDb=null;if(import_node_fs.existsSync(DB_PATH)){const st=import_node_fs.lstatSync(DB_PATH);if(!st.isFile()||st.isSymbolicLink()||st.size>32*1024*1024)throw Error("Unsafe animation registry");originalDb=import_node_fs.readFileSync(DB_PATH);try{const j=JSON.parse(originalDb.toString("utf8"));if(!j||typeof j!=="object"||!Array.isArray(j.anims))throw Error();}catch{throw Error("Invalid animation registry; no files added");}}
+  const db=loadDb(),added=[],existing=[],newFiles=[],targets=[];let dbTemp=null,dbTempCreated=false,committed=false;
+  for(const {entry,bytes} of verified){community.current(entry.id,revision);const old=db.anims.find(a=>a.community?.sha256===entry.sha256);
+    if(old){const file=registeredVrmaFile(ORIG,old.file);if(!file||import_node_fs.statSync(file).size!==bytes.length||createHash("sha256").update(import_node_fs.readFileSync(file)).digest("hex")!==entry.sha256)throw Error("Existing community clip has missing or changed original; no collection items were added");existing.push(old);continue;}
+    let id,file;for(let i=0;i<8;i++){id="community_"+globalThis.crypto.randomUUID().replace(/-/g,"").slice(0,24);file=id+".vrma";if(!db.anims.some(a=>a.id===id||a.file===file||a.clipFile===file)&&!targets.some(t=>t.file===file)&&![ORIG,CLIPS].some(dir=>import_node_fs.existsSync(import_node_path.join(dir,file))))break;file=null;}
+    if(!file)throw Error("Could not allocate a unique animation filename");const item={id,title:entry.title,file,clipFile:file,kind:"vrma",duration:Math.round(entry.duration*1000)/1000,inplace:false,enabled:true,speed:1,exprWeight:1,fingers:0,idle:{on:false,weight:.15},music:{slow:false,mid:false,fast:false},addedAt:Date.now(),favorite:false,community:{id:entry.id,sha256:entry.sha256,author:entry.author,license:entry.license,description:entry.description,...(entry.sourceUrl?{sourceUrl:entry.sourceUrl}:{}),...(entry.collection?{collection:entry.collection}:{})}};item.category=guessCategory(item);targets.push({file,bytes,item});db.anims.push(item);added.push(item);
+  }
+  if(!targets.length)return {added,existing};
+  try{for(const dir of [STUDIO,CLIPS,ORIG]){import_node_fs.mkdirSync(dir,{recursive:true});const st=import_node_fs.lstatSync(dir);if(!st.isDirectory()||st.isSymbolicLink())throw Error("Unsafe local animation directory");}
+    if(import_node_fs.existsSync(DB_PATH)){const st=import_node_fs.lstatSync(DB_PATH);if(!st.isFile()||st.isSymbolicLink())throw Error("Unsafe animation registry");}
+    for(const t of targets)for(const dir of [ORIG,CLIPS]){const dest=import_node_path.join(dir,t.file),fd=import_node_fs.openSync(dest,"wx");newFiles.push(dest);try{import_node_fs.writeFileSync(fd,t.bytes);import_node_fs.fsyncSync(fd);}finally{import_node_fs.closeSync(fd);}}
+    dbTemp=DB_PATH+".community-"+globalThis.crypto.randomUUID()+".tmp";const fd=import_node_fs.openSync(dbTemp,"wx");dbTempCreated=true;try{import_node_fs.writeFileSync(fd,JSON.stringify(db,null,2));import_node_fs.fsyncSync(fd);}finally{import_node_fs.closeSync(fd);}if(originalDb?!import_node_fs.existsSync(DB_PATH)||!import_node_fs.readFileSync(DB_PATH).equals(originalDb):import_node_fs.existsSync(DB_PATH))throw Error("Animation registry changed during registration; no new clips added");import_node_fs.renameSync(dbTemp,DB_PATH);committed=true;return {added,existing};
+  }finally{if(!committed){for(const f of newFiles)try{import_node_fs.unlinkSync(f);}catch{}if(dbTempCreated&&dbTemp)try{import_node_fs.unlinkSync(dbTemp);}catch{}}}
+}
+function readCommunityShareClip(id){
+  const a=loadDb().anims.find(x=>x.id===id);if(!a)throw Error("Animation not found");if(a.community)throw Error("This clip is already from the community. Share its original catalogue link instead.");const file=poseImportFile(a);if(!file)throw Error("Only a registered standalone VRMA can be shared");const fd=import_node_fs.openSync(file,import_node_fs.constants.O_RDONLY|(import_node_fs.constants.O_NOFOLLOW||0));
+  try{const st=import_node_fs.fstatSync(fd);if(!st.isFile()||st.size>10*1024*1024||st.size<28)throw Error("Community VRMA must be at most 10 MiB");const bytes=Buffer.alloc(st.size);let off=0;while(off<bytes.length){const got=import_node_fs.readSync(fd,bytes,off,bytes.length-off,off);if(!got)throw Error("Incomplete local VRMA");off+=got;}return bytes;}finally{import_node_fs.closeSync(fd);}
+}
+function writeCommunitySubmission(prepared){const dir=import_node_path.join(STUDIO,"community-submissions");import_node_fs.mkdirSync(STUDIO,{recursive:true});if(import_node_fs.existsSync(dir)){const s=import_node_fs.lstatSync(dir);if(!s.isDirectory()||s.isSymbolicLink())throw Error("Unsafe submission folder");}else import_node_fs.mkdirSync(dir);const name="submission-"+globalThis.crypto.randomUUID()+".zip",output=import_node_path.join(dir,name);try{import_node_fs.writeFileSync(output,prepared.zip,{flag:"wx"});}catch(e){if(e.code!=="EEXIST")try{import_node_fs.unlinkSync(output);}catch{}throw e;}return {file:output,name,form:COMMUNITY_FORM,manifest:prepared.manifest};}
+// Scene compiler only reads selected registered VRMA bytes. No native model or pack writes.
+function sceneAvailable(){return {items:loadDb().anims.filter(a=>a.kind==="vrma"&&poseImportFile(a)).map(a=>({id:a.id,title:plainCredit(a.title,80)||"Animation",duration:Number(a.duration)||0,speed:Math.max(.25,Math.min(3,Number(a.speed)||1)),community:a.community?{author:plainCredit(a.community.author,120),license:plainCredit(a.community.license,80)}:null})),limits:SCENE_LIMITS};}
+function sceneCompile(p){const spec=cleanSceneSpec(p),db=loadDb(),sources=new Map();let total=0;
+ for(const step of spec.steps){if(sources.has(step.id))continue;const a=db.anims.find(x=>x.id===step.id&&x.kind==="vrma"),file=poseImportFile(a);if(!a||!file)throw Error("Scene source is missing or not a registered VRMA");const fd=import_node_fs.openSync(file,import_node_fs.constants.O_RDONLY|(import_node_fs.constants.O_NOFOLLOW||0));let bytes;try{const st=import_node_fs.fstatSync(fd);if(!st.isFile()||st.size<28||st.size>SCENE_LIMITS.maxSourceBytes)throw Error("Scene source must be a VRMA up to 10 MiB");total+=st.size;if(total>SCENE_LIMITS.totalSourceBytes)throw Error("Scene source total exceeds 40 MiB");bytes=Buffer.alloc(st.size);let got=0;while(got<bytes.length){const n=import_node_fs.readSync(fd,bytes,got,bytes.length-got,got);if(!n)throw Error("Scene source changed during read");got+=n;}}finally{import_node_fs.closeSync(fd);}sources.set(step.id,{bytes,title:a.title,sourceCredits:cleanSourceCredits([...originalCredits(a),...creditsFromFile(readGlb(bytes).json)]),license:a.community?.license,priorSceneSources:motionMetadata(readGlb(bytes).json).sceneSources});}
+ return {...compileScene(spec,sources,{glbAdder,writeGlb,readGlb}),title:spec.title};
+}
+function sceneClose(token){const s=sceneSessions.get(token);if(s?.blob)blobs.delete(s.blob);sceneSessions.delete(token);return {ok:true};}
+function sceneSession(token){const s=sceneSessions.get(token);if(!s||s.expires<Date.now()){sceneClose(token);throw Error("Scene preview expired; build again");}return s;}
+function scenePreview(p){const compiled=sceneCompile(p);for(const [id,s] of sceneSessions)if(s.expires<Date.now())sceneClose(id);while(sceneSessions.size>=2)sceneClose(sceneSessions.keys().next().value);const token="scene:"+globalThis.crypto.randomUUID();sceneSessions.set(token,{...compiled,expires:Date.now()+10*60*1000});const {duration,frames,warnings,segments,title,plan}=compiled;return {token,duration,frames,warnings,segments,title,plan};}
+function sceneSave(p){let c;if(p?.token!==undefined){if(Object.keys(p).some(k=>k!=="token"))throw Error("Invalid scene export request");c=sceneSession(p.token);if(c.saved){const existing=loadDb().anims.find(a=>a.id===c.saved.id);if(existing)return {added:[existing],duration:c.duration,warnings:c.warnings};}}else c=sceneCompile(p);
+ // New registry item with exact preview bytes, immutable sources, no apply.
+ let originalDb=null;if(import_node_fs.existsSync(DB_PATH)){const st=import_node_fs.lstatSync(DB_PATH);if(!st.isFile()||st.isSymbolicLink()||st.size>32*1024*1024)throw Error("Unsafe animation registry");originalDb=import_node_fs.readFileSync(DB_PATH);try{const j=JSON.parse(originalDb.toString("utf8"));if(!j||typeof j!=="object"||!Array.isArray(j.anims))throw Error();}catch{throw Error("Invalid animation registry; no files added");}}
+ const db=loadDb();let id,file;for(let i=0;i<8;i++){id="scene_"+globalThis.crypto.randomUUID().replace(/-/g,"").slice(0,24);file=id+".vrma";if(!db.anims.some(a=>a.id===id||a.file===file||a.clipFile===file)&&![ORIG,CLIPS].some(dir=>import_node_fs.existsSync(import_node_path.join(dir,file))))break;file=null;}if(!file)throw Error("Could not allocate scene filename");const item={id,title:c.title,file,clipFile:file,kind:"vrma",duration:Math.round(c.duration*1000)/1000,inplace:false,enabled:true,speed:1,exprWeight:1,fingers:0,idle:{on:false,weight:.15},music:{slow:false,mid:false,fast:false},addedAt:Date.now(),favorite:false,scene:{clips:c.plan.length}};item.category=guessCategory(item);db.anims.push(item);const newFiles=[];let dbTemp=null,created=false,committed=false;
+ try{for(const dir of [STUDIO,CLIPS,ORIG]){import_node_fs.mkdirSync(dir,{recursive:true});const st=import_node_fs.lstatSync(dir);if(!st.isDirectory()||st.isSymbolicLink())throw Error("Unsafe animation directory");}for(const dir of [ORIG,CLIPS]){const dest=import_node_path.join(dir,file),fd=import_node_fs.openSync(dest,"wx");newFiles.push(dest);try{import_node_fs.writeFileSync(fd,c.bytes);import_node_fs.fsyncSync(fd);}finally{import_node_fs.closeSync(fd);}}dbTemp=DB_PATH+".scene-"+globalThis.crypto.randomUUID()+".tmp";const fd=import_node_fs.openSync(dbTemp,"wx");created=true;try{import_node_fs.writeFileSync(fd,JSON.stringify(db,null,2));import_node_fs.fsyncSync(fd);}finally{import_node_fs.closeSync(fd);}if(originalDb?!import_node_fs.existsSync(DB_PATH)||!import_node_fs.readFileSync(DB_PATH).equals(originalDb):import_node_fs.existsSync(DB_PATH))throw Error("Animation registry changed during scene export");import_node_fs.renameSync(dbTemp,DB_PATH);committed=true;if(p?.token)c.saved=item;return {added:[item],duration:c.duration,warnings:c.warnings};}finally{if(!committed){for(const f of newFiles)try{import_node_fs.unlinkSync(f);}catch{}if(created&&dbTemp)try{import_node_fs.unlinkSync(dbTemp);}catch{}}}
 }
 function poseImportList() {
   const items=loadDb().anims.filter(a=>!!poseImportFile(a)).map(a=>({
@@ -3518,7 +3571,7 @@ function poseImport(p) {
     if(!st.isFile()||st.size<28||st.size>64*1024*1024)throw Error("Invalid registered VRMA file");
     const buf=Buffer.alloc(st.size);let got=0;
     while(got<buf.length){const n=import_node_fs.readSync(fd,buf,got,buf.length-got,got);if(!n)throw Error("Registered VRMA changed during import; try again");got+=n;}
-    return importPoseVrma(buf,{title:a.title,maxKeys:p.maxKeys,start:p.start,end:p.end,speed:a.speed,sourceKind:a.kind});
+    return {...importPoseVrma(buf,{title:a.title,maxKeys:p.maxKeys,start:p.start,end:p.end,speed:a.speed,sourceKind:a.kind}),sourceCredits:cleanSourceCredits([...originalCredits(a),...creditsFromFile(readGlb(buf).json)])};
   }finally{import_node_fs.closeSync(fd);}
 }
 
@@ -3854,6 +3907,7 @@ export const app = plugin({
       createCommands: async (_p, ctx) => createCommands(ctx),
       makeOwnPack: async () => makeOwnPack(),
       // editor: the clip as it is now, and before any edit (to compare), plus her model
+      posePropNativeStatus: async () => posePropNativeStatus(PACK_ROOT,{characterValue,isVrmPack,rootEffect,workHub,effectRegion,readWithArray}),
       editorCreateInfo: async () => editorCreateInfo(),
       editorCreate: async (p) => editorCreate(p),
       // Explicit setup downloads only two fixed official URLs. Media is
@@ -3881,6 +3935,38 @@ export const app = plugin({
       captureSetupCancel: async () => captureSetupLegacy(()=>captureAssets.cancel()),
       captureAssetInfo: async (p) => {const blob=putBlob(captureAssets.asset(p?.id));captureBlobTokens.add(blob.token);if(captureBlobTokens.size>12)captureBlobTokens.delete(captureBlobTokens.values().next().value);return blob;},
       captureAssetRelease: async (p) => {const token=String(p?.token||"");if(captureBlobTokens.delete(token))blobs.delete(token);return {ok:true};},
+      // Same explicit Windows browser-launch mechanism as other source links;
+      // the caller cannot supply a URL or command. No consent or attachment data.
+      communityOpenIssue: async p => {
+        if(!p||Object.keys(p).some(k=>!["title","description"].includes(k))||typeof p.title!=="string"||p.title.length>400||typeof p.description!=="string"||p.description.length>1000)throw Error("Invalid prepared issue fields");
+        const u=new URL(COMMUNITY_FORM);u.searchParams.set("title",p.title.replace(/[\u0000-\u001f\u007f]/g," ").slice(0,200));if(p.description)u.searchParams.set("description",p.description.replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g," ").slice(0,1000));if(u.href.length>1800)u.searchParams.delete("description");
+        if(process.platform!=="win32")return {ok:false,url:u.href};return new Promise(resolve=>{const child=import_node_child_process.spawn("explorer.exe",[u.href],{detached:true,stdio:"ignore",shell:false});child.once("error",()=>resolve({ok:false,url:u.href}));child.once("spawn",()=>{child.unref();resolve({ok:true});});});
+      },
+      communityRefresh: async () => ({...await community.refresh(),repo:COMMUNITY_REPO,form:COMMUNITY_FORM}),
+      communityPreview: async p => community.preview(p),
+      communityClose: async p => {const tok=String(p?.token||""),saved=communityBlobTokens.get(tok);if(saved)for(const t of saved)blobs.delete(t);communityBlobTokens.delete(tok);return community.close(tok);},
+      communityInstall: async p => {const verified=await community.forInstall(p);const r=commitCommunityClips([verified],p.revision);return {added:r.added[0]||r.existing[0],existing:!r.added.length};},
+      communityInstallMany: async p => commitCommunityClips(await community.forInstallMany(p),p.revision),
+      communitySharePrepare: async p => writeCommunitySubmission(makeCommunityShare(readCommunityShareClip(p?.id),p?.details)),
+      communityShareCollection: async p => {
+        if(!p||Object.keys(p).some(k=>!["title","items"].includes(k))||!Array.isArray(p.items)||p.items.length<1||p.items.length>10||new Set(p.items.map(x=>x?.id)).size!==p.items.length)throw Error("Choose 1–10 distinct local VRMA clips");
+        let total=0;const items=[];for(const item of p.items){if(!item||Object.keys(item).some(k=>!["id","details"].includes(k)))throw Error("Invalid collection item");const bytes=readCommunityShareClip(item.id);total+=bytes.length;if(total>20*1024*1024)throw Error("Collection exceeds 20 MiB");items.push({bytes,details:item.details});}
+        return writeCommunitySubmission(makeCommunityCollection(items,p.title));
+      },
+      animationMetadata: async (p) => {
+        const a=loadDb().anims.find(x=>x.id===p?.id);if(!a)throw Error("Animation not found");
+        const file=poseImportFile(a);if(!file)return {available:false};
+        // Registered regular file only; no external paths or network. Return bounded whitelist.
+        const json=registeredCreditJson(file);if(!json)return {available:false};const metadata=motionMetadata(json);return {available:true,...metadata,sourceCredits:cleanSourceCredits([...metadata.sourceCredits,...originalCredits(a)]).filter(x=>JSON.stringify(x)!==JSON.stringify(metadata.fields))};
+      },
+      sceneList: async () => sceneAvailable(),
+      scenePreview: async p => scenePreview(p),
+      sceneSave: async p => sceneSave(p),
+      sceneClose: async p => sceneClose(String(p?.token||"")),
+      sceneProjectList: async () => sceneProjects.list(),
+      sceneProjectGet: async p => sceneProjects.get(p),
+      sceneProjectSave: async p => sceneProjects.save(p),
+      sceneProjectDelete: async p => sceneProjects.remove(p),
       poseImportList: async () => poseImportList(),
       poseImport: async (p) => poseImport(p),
       poseExpressionProfileGet: async (p) => poseExpressionProfiles.get(p),
@@ -3896,15 +3982,19 @@ export const app = plugin({
       posePresetRename: async (p) => poseLibrary.preset.rename(p),
       posePresetDelete: async (p) => poseLibrary.preset.delete(p),
       editorOpen: async (p) => {
+        const sceneSample=typeof p.id==="string"&&p.id.startsWith("scene:")?sceneSession(p.id):null;
+        const communitySample=typeof p.id==="string"&&p.id.startsWith("community:")?community.read(p.id):null;
         const sample = typeof p.id === "string" && p.id.startsWith("sample:") ? STARTER_CATALOG.find(e=>e.id===p.id.slice(7)) : null;
-        const a=sample?{id:p.id,title:sample.en,kind:"vrma",duration:sample.duration,speed:1,inplace:true}:loadDb().anims.find(x=>x.id===p.id);
+        const a=sceneSample?{id:p.id,title:sceneSample.title,kind:"vrma",duration:sceneSample.duration,speed:1,inplace:false}:communitySample?{id:p.id,title:communitySample.entry.title,kind:"vrma",duration:communitySample.entry.duration,speed:1,inplace:false}:sample?{id:p.id,title:sample.en,kind:"vrma",duration:sample.duration,speed:1,inplace:true}:loadDb().anims.find(x=>x.id===p.id);
         if (!a) throw new Error("not found");
-        const raw=sample?Buffer.from(STARTER_ASSETS[sample.id]):rawVrma(a);
+        const raw=sceneSample?sceneSample.bytes:communitySample?communitySample.bytes:sample?Buffer.from(STARTER_ASSETS[sample.id]):rawVrma(a);
         let model = null, modelError = "";
         try {
           const m = editorModel();
           model = { ...putBlob(m.file), name: m.name, key: m.key };
         } catch (e) { modelError = e.message || String(e); }
+        if(sceneSample){if(sceneSample.blob)blobs.delete(sceneSample.blob);const blob=putBlob(raw);sceneSample.blob=blob.token;return {anim:a,info:vrmaInfo(raw),raw:blob,clip:blob,model,modelError};}
+        if(communitySample){const blob=putBlob(raw),old=communityBlobTokens.get(p.id)||[];for(const t of old)blobs.delete(t);communityBlobTokens.set(p.id,[blob.token]);while(communityBlobTokens.size>2){const id=communityBlobTokens.keys().next().value;for(const t of communityBlobTokens.get(id))blobs.delete(t);communityBlobTokens.delete(id);}return {anim:a,info:vrmaInfo(raw),raw:blob,clip:blob,model,modelError};}
         return { anim: a, info: vrmaInfo(raw), raw: putBlob(raw),
           clip: putBlob(touchedUp(a) ? vrmaEdit(raw, editOf(a)) : raw), model, modelError };
 
@@ -3985,5 +4075,5 @@ export const app = plugin({
   healthCheck: () => ({ healthy: true, status: "ok" })
 });
 // for test/*.test.mjs
-export const internals = { editorCreate, editorCreateInfo, validatePoseCreate, poseToVrma:(p)=>poseToVrma(p,{glbAdder,writeGlb}), POSE_BONES, POSE_FACES, workDiagnostic,workBody,workSourceClip,freshWork,reduceWorkChunk,consumeWorkLog,ownedWorkState,allowedWorkStart,cueWorkTest,workTick,WORK_STATUS_FILE, motionSourceUrl, MOTION_SOURCES, prepareFxHub,fxCanUse,sleepDiagnostic,cueSleep,readWithArray, replacePackAtomic, fxDiagnostic, catalogMeta,catalogView,catalogMigrate,catalogState,importStarter,guessCategory,STARTER_CATALOG,STARTER_ASSETS,editorModel, characterValue, readBlob, putBlob, repairRetired, inspectFile, unityAnims, buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf, mouseChoice, addonFor, copyAnimsFrom, syncCharAddons, loadDb, saveDb, writePack, importFile };
+export const internals = { compileScene:(p,s)=>compileScene(p,s,{glbAdder,writeGlb,readGlb}),cleanSceneSpec,createCommunityLibrary,makeCommunityShare,makeCommunityCollection,parseCommunityCatalog,validateCommunityVrma,boundedCommunityFetch,editorCreate, editorCreateInfo, validatePoseCreate, poseToVrma:(p)=>poseToVrma(p,{glbAdder,writeGlb}), POSE_BONES, POSE_FACES, workDiagnostic,workBody,workSourceClip,freshWork,reduceWorkChunk,consumeWorkLog,ownedWorkState,allowedWorkStart,cueWorkTest,workTick,WORK_STATUS_FILE, motionSourceUrl, MOTION_SOURCES, prepareFxHub,fxCanUse,sleepDiagnostic,cueSleep,readWithArray, replacePackAtomic, fxDiagnostic, catalogMeta,catalogView,catalogMigrate,catalogState,importStarter,guessCategory,STARTER_CATALOG,STARTER_ASSETS,editorModel, characterValue, readBlob, putBlob, repairRetired, inspectFile, unityAnims, buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf, mouseChoice, addonFor, copyAnimsFrom, syncCharAddons, loadDb, saveDb, writePack, importFile };
 if (require.main === module) app.run();
