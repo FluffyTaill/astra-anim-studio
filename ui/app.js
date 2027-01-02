@@ -40,8 +40,8 @@ const I18N = {
     walkFailed: (n) => `Не получилось: ${n}`,
     walkBuiltin: "Ходьба (встроенная, Quaternius)",
     mood: "Мышь и сон", mouseOn: "Реагирует на мышь",
-    moodHint: "Задержишь курсор на ней пару секунд — помашет; потрясёшь мышью — оживится. Ночью, если долго ничего не трогать, зевает и засыпает стоя (Z z z над головой); тронешь мышь или клавиатуру — проснётся и потянется. Только из её собственного набора; после изменений сна — «Применить».",
-    mouseNear: "Курсор на ней", mouseShake: "Трясёшь мышью", mouseRandom: "— случайная: машет или короткая из набора —", sleepOn: "Засыпает ночью", sleepFrom: "с", sleepTo: "до", sleepAfter: "если не трогать", sleepMin: "мин", sleepTest: "▶ Уснуть",
+    moodHint: "Задержишь курсор на ней пару секунд — помашет; потрясёшь мышью — оживится. Ночью, если долго ничего не трогать, зевает и засыпает стоя (Z z z над головой); тронешь мышь или клавиатуру — проснётся и потянется. Только из её собственного набора; после включения или выключения сна — «Применить».",
+    mouseNear: "Курсор на ней", mouseShake: "Трясёшь мышью", mouseRandom: "— случайная: машет или короткая из набора —", sleepOn: "Засыпает ночью", sleepFrom: "с", sleepTo: "до", sleepAfter: "если не трогать", sleepMin: "мин", sleepTest: "▶ Уснуть", sleepIgnoreInput: "Не просыпаться от движения мыши и клавиатуры", sleepIgnoreHint: "Фоновый сон: обычный ввод в других программах не будит. Пробуждение от прямого клика по аватару, взаимодействия с окном Astra (включая чат) или окончания ночного расписания. Засыпание по-прежнему после заданного бездействия. Настройка относится ко сну Anim Studio, а не к встроенным функциям Astra.", peekPending: "Сначала нажми «Применить»: состояние выглядывания ещё не обновлено.",
     work: "Работа", workOn: "Пока Astra выполняет задачу — работает, а не танцует",
     workHint: "Когда Astra что-то делает (ищет, открывает, читает файлы, включает музыку), она перестаёт танцевать и играть случайные анимации и работает: в руках голографическое окно под задачу — браузер, папки, окно программы или плеер; для остального — клавиатура. Когда задача закончена — снова стоит, танцует под музыку. Нужен свой набор персонажа; после изменений — «Применить».",
     workKinds: { browser: "Браузер — поиск, ссылки", files: "Папки — файлы", app: "Окно программы — запуск, клики, команды", music: "Плеер — музыка", video: "Видео — YouTube, Twitch, плееры", code: "Код — GitHub, редакторы кода" },
@@ -128,8 +128,8 @@ const I18N = {
     walkFailed: (n) => `Did not work: ${n}`,
     walkBuiltin: "Walk (built in, Quaternius)",
     mood: "Pointer and sleep", mouseOn: "Reacts to the pointer",
-    moodHint: "Hold the pointer over her for a couple of seconds and she waves; shake the mouse and she perks up. At night, when nothing is touched for a while, she yawns and dozes off standing (Z z z over her head); touch the mouse or the keyboard and she wakes up and stretches. Her own pack's states only; after changing sleep — Apply.",
-    mouseNear: "Pointer over her", mouseShake: "Mouse shaken", mouseRandom: "— random: a wave or a short one from her pack —", sleepOn: "Falls asleep at night", sleepFrom: "from", sleepTo: "to", sleepAfter: "when untouched for", sleepMin: "min", sleepTest: "▶ Sleep",
+    moodHint: "Hold the pointer over her for a couple of seconds and she waves; shake the mouse and she perks up. At night, when nothing is touched for a while, she yawns and dozes off standing (Z z z over her head); touch the mouse or the keyboard and she wakes up and stretches. Her own pack's states only; Apply after enabling or disabling sleep.",
+    mouseNear: "Pointer over her", mouseShake: "Mouse shaken", mouseRandom: "— random: a wave or a short one from her pack —", sleepOn: "Falls asleep at night", sleepFrom: "from", sleepTo: "to", sleepAfter: "when untouched for", sleepMin: "min", sleepTest: "▶ Sleep", sleepIgnoreInput: "Do not wake on mouse or keyboard activity", sleepIgnoreHint: "Background sleep: input in other programs does not wake her. Direct avatar clicks, interaction with the Astra window (including chat), or the end of scheduled sleep wake her. Falling asleep still requires the configured idle time. This setting controls Anim Studio sleep, not native Astra sleep.", peekPending: "Apply first: the peek state has not been updated.",
     work: "Work", workOn: "While Astra carries out a task — she works instead of dancing",
     workHint: "While Astra does something (searches, opens, reads files, plays music), she stops dancing and playing random animations and works: a holographic window for the task in her hands — a browser, folders, an app window or a player; a keyboard for the rest. When the task is done she stands again and dances to the music. Needs the character's own pack; after changes — Apply.",
     workKinds: { browser: "Browser — search, links", files: "Folders — files", app: "App window — launching, clicks, commands", music: "Player — music", video: "Video — YouTube, Twitch, players", code: "Code — GitHub, code editors" },
@@ -578,7 +578,7 @@ function moodCard() {
     ${M.on ? `<div style="display:grid;gap:8px;margin-bottom:10px">
       <div class="opt" style="justify-content:space-between;min-width:min(460px,100%)"><span>${T("mouseNear")}</span>${select("near")}</div>
       <div class="opt" style="justify-content:space-between;min-width:min(460px,100%)"><span>${T("mouseShake")}</span>${select("shake")}</div></div>` : ""}
-    ${S.on ? `<div class="row">${T("sleepFrom")} ${hour("from")} ${T("sleepTo")} ${hour("to")} · ${T("sleepAfter")}
+    ${S.on ? `<div class="opts" style="margin:0 0 10px"><div class="opt"><div class="switch ${S.ignoreGlobalInput ? "on" : ""}" role="switch" tabindex="0" aria-checked="${!!S.ignoreGlobalInput}" aria-label="${esc(T("sleepIgnoreInput"))}" onclick="setSleep({ignoreGlobalInput: ${!S.ignoreGlobalInput}})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setSleep({ignoreGlobalInput: ${!S.ignoreGlobalInput}})}"></div>${T("sleepIgnoreInput")}</div></div><div class="muted" style="margin-bottom:10px">${T("sleepIgnoreHint")}</div><div class="row">${T("sleepFrom")} ${hour("from")} ${T("sleepTo")} ${hour("to")} · ${T("sleepAfter")}
       <input class="text" style="width:56px" type="number" min="1" max="120" value="${S.after ?? 5}" onchange="setSleep({after: this.value})"> ${T("sleepMin")}
       <button class="btn" onclick="guideTestSleep()" ${sleepDiag&&sleepDiag.status!=="ready"?"disabled":""}>${T("sleepTest")}</button></div>
       ${sleepDiag?`<div role="status" class="notice">${esc(sleepStatusMessage(sleepDiag.status))}${sleepDiag.issue?`<div class="muted">${esc(sleepDiag.issue)}</div>`:""}</div>`:""}` : ""}
@@ -629,7 +629,7 @@ async function testWalk(what, id) {
   if (r?.note === "pinned") walkWhere = "pinned";
   else if (r?.ok) walkWhere = "free";
   if (r && r.ok === false) {
-    banner = r.note === "pinned" ? { cls: "notice", text: T("walkPinned") } : { cls: "err", text: T("walkFailed")(r.note) };
+    banner = r.note === "pinned" ? { cls: "notice", text: T("walkPinned") } : r.note === "peek_pending" ? { cls: "notice", text: T("peekPending") } : { cls: "err", text: T("walkFailed")(r.note) };
     render();
   }
 }

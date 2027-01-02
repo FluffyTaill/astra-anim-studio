@@ -280,31 +280,51 @@ to = "idle"
 start = "keep_me"
 `;
 
-test("smooth dances: no intro/outro, no endless blend, a fade and a switch interval — and back again", () => {
-  const t = internals.smoothDanceText(DANCE, true, [20, 35]);
+test("smooth dances: native variants, intro/outro and edges survive; active bands get fade and switch interval", () => {
+  const t = internals.smoothDanceText(DANCE, true, [20, 35], ["mid"]);
   const st = table(t, "states.dance_mid");
   assert.match(st, /^reroll_secs = \[20, 35\]/m);
   assert.match(st, /^fade = 0.9/m);
-  assert.match(st, /^# anim-studio smooth: start = "dance_in"$/m);
-  assert.match(t, /^# anim-studio smooth: blend = /m);
+  assert.match(st, /^start = "dance_in"$/m);
+  assert.match(st, /^end   = "dance_out"$/m);
+  assert.match(t, /^blend = /m);
   assert.match(t, /^clip = "twirl"$/m); // an ordinary variant stays
   assert.match(t, /^on = "music_stop"$/m); // and so do the edges
   assert.match(t, /\[states.idle\]\nstart = "keep_me"/); // other states are not touched
-  assert.equal(internals.smoothDanceText(t, true, [20, 35]), t); // smoothing twice changes nothing
+  assert.equal(internals.smoothDanceText(t, true, [20, 35], ["mid"]), t); // smoothing twice changes nothing
   assert.equal(internals.smoothDanceText(t, false), DANCE); // off: exactly as it was
   // line endings are the pack's own
   const crlf = DANCE.replace(/\n/g, "\r\n");
-  assert.equal(internals.smoothDanceText(internals.smoothDanceText(crlf, true), false), crlf);
+  assert.equal(internals.smoothDanceText(internals.smoothDanceText(crlf, true, [20, 35], ["mid"]), false), crlf);
 });
 
-test("smooth dances on a built-in pack: the add-on replaces the bands that have studio dances", () => {
+test("smooth dances repair legacy markers even with no custom dance, preserving the sole BPM variant", () => {
+  const native = DANCE.replace('[[states.dance_mid.variants]]\nclip = "twirl"\n', "");
+  const legacy = native.split("\n").map((l) =>
+    /^(start|end|loop|blend)\s*=/.test(l) && l !== 'start = "keep_me"' ||
+    l === "[[states.dance_mid.variants]]" ? "# anim-studio smooth: " + l : l
+  ).join("\n").replace("[states.dance_mid]\n", "[states.dance_mid]\nreroll_secs = [20, 35]   # anim-studio smooth\nfade = 0.9   # anim-studio smooth\n");
+  for (const enabled of [true, false]) {
+    assert.equal(internals.smoothDanceText(legacy, enabled), native);
+    assert.equal(internals.smoothDanceText(native, enabled, [20, 35], ["fast"]), native);
+  }
+  const mixed = internals.smoothDanceText(legacy, true, [20, 35], ["mid"]);
+  assert.match(mixed, /^\[\[states\.dance_mid\.variants\]\]$/m);
+  assert.match(mixed, /^blend = /m);
+  assert.doesNotMatch(mixed, /^# anim-studio smooth: (?:start|end|blend|\[)/m);
+  assert.equal(internals.smoothDanceText(mixed, true), native);
+  const none = buildToml({ anims: [anim("idle", undefined, { music: {} }), anim("disabled", undefined, { enabled: false }), anim("later", ["night"])], life: {} }, "", "day", "", false);
+  assert.doesNotMatch(none, /\[states\.dance_(?:slow|mid|fast)\]/);
+});
+
+test("smooth dances on a built-in pack extend the bands that have studio dances", () => {
   const db = { anims: [anim("samba"), anim("waltz", undefined, { music: { slow: true } })], reroll: [20, 35], life: {} };
   const t = buildToml(db, "", "day", "", false);
   const mid = table(t, "states.dance_mid");
-  assert.match(mid, /merge = "replace"/);
+  assert.match(mid, /merge = "extend"/);
   assert.match(mid, /fade = 0.9/);
   assert.ok(!t.includes('to = "air"') && !t.includes('to = "move"')); // only states the add-on declares
-  assert.match(t, /\[\[states.dance_mid.transitions\]\]\non = "music_slow"\nto = "dance_slow"/);
+  assert.doesNotMatch(t, /\[\[states\.dance_(?:slow|mid|fast)\.transitions\]\]/); // retain all native edges
   assert.ok(!t.includes("[states.dance_fast]")); // no studio dances there: the pack's own stays
   // with her own pack (smoothed in place) or the option off: the add-on only extends
   assert.match(table(buildToml(db, "", "day", "", true), "states.dance_mid"), /merge = "extend"/);
@@ -375,7 +395,7 @@ test("dance switch: never before the longest studio dance has played, her own in
   // never past 100 s
   assert.equal(danceReroll(db, [dance("huge", 400, { slow: true, mid: false, fast: false })])[0], 100);
   const pack = "[states.dance_mid]\npick = \"random\"\nreroll_secs = [20, 35]   # её\n[[states.dance_mid.variants]]\nclip = \"x\"\n";
-  const t = smoothDanceText(pack, true, [64, 74]);
+  const t = smoothDanceText(pack, true, [64, 74], ["mid"]);
   assert.ok(t.includes("# anim-studio smooth: reroll_secs = [20, 35]   # её") && t.includes("reroll_secs = [64, 74]   # anim-studio smooth"));
   assert.equal(smoothDanceText(t, false), pack.replace(/\n$/, "\n"));
 });
@@ -388,7 +408,7 @@ test("walks: the built-in walk turns ±90° by side, a studio walk has a clip of
   assert.ok(t.includes('file = "clips/anim-studio/walk_builtin.glb"\nsource = "Walk_Loop"\nrotate = 90'));
   assert.ok(t.includes('source = "Walk_Loop"\nrotate = -90'));
   assert.ok(t.includes('file = "clips/anim-studio/walk_step_left.vrma"') && t.includes("speed = 1.50"));
-  assert.ok(t.includes('[states.as_peek]\nclip = "asw_peek"\nloop = false\n[[states.as_peek.transitions]]\non = "clip_finished"\nto = "idle"'));
+  assert.ok(t.includes('[states.as_animstudio_walk_peek]\nclip = "asw_animstudio_walk_peek"\nloop = false\n[[states.as_animstudio_walk_peek.transitions]]\non = "clip_finished"\nto = "idle"'));
   // the first test builds kept one walk in `anim`
   assert.deepEqual(cleanWalk({ anim: "step", flip: true }).styles, [{ id: "step", flip: false }]);
   assert.deepEqual(cleanWalk(undefined).styles, [{ id: BUILTIN_WALK, flip: false }]);

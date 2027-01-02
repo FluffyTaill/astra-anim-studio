@@ -67,11 +67,8 @@
 она встаёт в стойку ожидания и начинает снова: танцевальные состояния с «входом» и «выходом» (`start`/`end`, например
 `dance_in`/`dance_out`) проигрывают их между танцами, а танец под темп (`blend` по `bpm`) не заканчивается вовсе.
 
-- **Свой набор персонажа:** в `dance_slow`/`dance_mid`/`dance_fast` строки `start`, `end` и варианты с `blend`
-  становятся комментариями `# anim-studio smooth: …`, добавляются `reroll_secs` (интервал смены танца) и `fade = 0.9`,
-  если их не было. Выключишь — набор станет ровно таким, как был.
-- **Встроенный набор** править нельзя: для темпов, у которых есть танцы из студии, дополнение заменяет состояние
-  (`merge = "replace"`) — только эти танцы, с плавной сменой. Темпы без танцев из студии остаются как есть.
+- **Свой набор персонажа:** с 1.6.6 сохраняются все исходные BPM-варианты, входы/выходы и переходы. Для диапазонов с добавленными танцами настраиваются интервал смены и плавность, если это возможно без удаления исходных вариантов.
+- **Встроенный набор:** дополнение расширяет (`merge = "extend"`) только диапазоны с добавленными танцами, никогда не заменяет оригинальный набор. Старые комментарии миграции восстанавливаются при «Применить», включая наборы без добавленных танцев.
 
 ### Прогулки
 
@@ -138,6 +135,8 @@
 - ночью (по умолчанию 23:00–6:00), если 5 минут ничего не трогать, зевает (`yawn` её набора) и засыпает стоя, над головой
   летят «Z z z» (её значок `fx_zzz`); тронешь мышь или клавиатуру — потягивается (`stretch`) и просыпается. Музыка её не
   будит, задача Astra — будит. Лицо «спит» (`relaxed`) видно только на моделях VRM 1.0.
+
+Необязательный переключатель **«Не просыпаться от движения мыши и клавиатуры»** (по умолчанию выключен): после засыпания обычный ввод в других приложениях не будит. Прямой клик по аватару, ввод в окно Astra (включая чат), события взаимодействия/работы или окончание расписания могут разбудить. Настройка относится к сну Anim Studio, не к встроенному сну Astra.
 
 Курсор плагин смотрит тем же наблюдателем, что и время без дела: 20 раз за 2 секунды — где он и над её ли он окном.
 
@@ -274,7 +273,7 @@ astra-plugin build .
 Add your own animations to the Astra avatar without editing files by hand, and choose when she plays them:
 when bored (idle), to music (slow / mid / fast), only at some times of day (morning / day / evening / night), or as her own state `as_…` that you can bind to triggers. Supports `.vrma`, Mixamo `.fbx` (with an *in place* option) and multi-animation `.glb`.
 She also stretches in the morning, waves when you come back and yawns at night (the page creates the two Astra commands for that).
-“Smooth dances” (on by default) takes the intro/outro and the endless tempo-paced loop out of the pack's dance states, so dances flow into each other instead of stopping in the idle stance between them; her own pack is edited reversibly, a built-in one is replaced through the add-on for the tempos that have studio dances.
+“Smooth dances” (on by default) preserves native BPM variants, intro/outro and transitions in 1.6.6. Studio dances extend native states, never replace them; only active bands receive compatible fade and reroll adjustments. Apply restores legacy commented-out dance lines.
 Work: while Astra carries out a task she stops dancing and works — a holographic browser, folders, app window or music player in her hands, picked from the tool Astra runs, her keyboard for the rest.
 Walks (a CC0 walk from Quaternius' Universal Animation Library is built in): now and then, while she stands idle and free, she walks a little along the screen (her window glides with her; the plugin tells which way a walk goes from her feet, turns a forward walk into profile and mirrors it for the other side) or hides below her window's edge and peeks out.
 “Into the character's pack” puts an animation into the character's own pack as an ordinary clip and state, so Astra lists it under Model → Animations and its triggers and commands play it live, with no restart.
@@ -455,3 +454,12 @@ Scene Builder (experimental): choose up to 8 registered VRMA clips, reorder/remo
 - Community: voluntary catalogue with SHA-256 validation, avatar preview, individual VRMA and collection downloads. Share creates a local ZIP; submission and consent are manual on GitHub and catalogue inclusion requires moderation. No automatic uploads or publishing.
 - **Laboratory — TEST:** pose editor, photo/video, expressions, props and scene builder. Compatibility depends on the avatar; pose estimates and transitions are approximate, with no guaranteed foot/prop contact. Props including the cup are editor-preview only and not embedded in VRMA. Scene export preserves original motions.
 - Exports carry tool metadata and optional author credit; source credits are preserved.
+
+
+## 1.6.6 — сон, прогулки и совместимость с Astra 0.2.9 / sleep, peek and compatibility
+
+- Опциональный фоновый сон, выключен по умолчанию; без изменений разрешений. Встроенный сон Astra отдельно.
+- Защищённое имя состояния и файла прогулочного выглядывания; не пересекается с импортированной анимацией peek. Сохранение нативных эффектов, размеров сердечек и связей; восстановление ранее перезаписанного клипа из оригинала с резервной копией.
+- Плавные танцы сохраняют нативные танцы и переходы, в том числе в копии набора без добавленных танцев.
+- Автоматизация не перехватывает известные состояния сна, скрытия, ожидания, перемещения и взаимодействий. [Изменения Astra 0.2.9](https://knice.tech/news/2-obnovlenie-astra-0-2-9).
+- Background sleep opt-in; distinct private peek state/clip, preserve native effects and dance graphs; automation respects known native busy states. Windows host smoke test is separate from SDK/fixture tests.

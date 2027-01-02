@@ -2,7 +2,7 @@
 // file metadata is an unverified claim. Never copy arbitrary extras, paths, account
 // IDs, model fingerprints, dates, nested objects or identifiers into derived VRMA.
 export const MOTION_TOOL='Anim Studio by Taill';
-export const MOTION_VERSION='1.6.5-test.6';
+export const MOTION_VERSION='1.6.6';
 export const MOTION_REPO='https://github.com/FluffyTaill/astra-anim-studio';
 const own=(x:any,k:string)=>x && typeof x==='object' && Object.hasOwn(x,k)?x[k]:undefined;
 export function plainCredit(x:any,max=256):string {

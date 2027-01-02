@@ -18,7 +18,7 @@ async function wire(method,p={}){
  assert.equal(r.error,'',r.error);
  assert.ok(r.resultJson.length>0&&r.resultJson.length<=4096,'bounded nonempty native resultJson: '+method);
  const v=JSON.parse(r.resultJson);
- assert.equal(v.protocol,'anim-capture-setup/2');assert.equal(v.backend,'1.6.5');
+ assert.equal(v.protocol,'anim-capture-setup/2');assert.equal(v.backend,'1.6.6');
  assert.equal(Object.hasOwn(v,'error'),false);assert.equal(v.setup.total,total);
  return v.setup;
 }

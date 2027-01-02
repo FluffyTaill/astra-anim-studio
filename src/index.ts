@@ -35,6 +35,7 @@ import { importPoseVrma } from "./pose-import";
 import { createCaptureAssets,CAPTURE_SDK,CAPTURE_MODEL } from "./capture-assets";
 import * as import_node_os from "node:os";
 import { createHash } from "node:crypto";
+import {inSleepHours,sleepWakeReason,directEngineWake} from "./sleep-policy";
 import { STARTER_CATALOG, STARTER_ASSETS, STARTER_LICENSE } from "./starter";
 import { MOTION_SOURCES, motionSourceUrl } from "./motion_sources";
 // Quaternius' Universal Animation Library, Walk_Loop alone (CC0 1.0): the walk that works out of the box
@@ -74,7 +75,7 @@ var PERIOD_HOURS = { morning: [5, 12], day: [12, 18], evening: [18, 24], night: 
 // as its transport UiCallResult, discarding the normal payload. Keep setup
 // status nested in a versioned envelope; never expose "error" at top level.
 const CAPTURE_SETUP_PROTOCOL="anim-capture-setup/2";
-const CAPTURE_SETUP_BUILD="1.6.5";
+const CAPTURE_SETUP_BUILD="1.6.6";
 const CAPTURE_SETUP_TOTAL=CAPTURE_SDK.size+CAPTURE_MODEL.size;
 function captureSetupMessage(error){
   let text=String(error?.message||error||"").replace(/[\u0000-\u001f\u007f]/g," ");
@@ -327,7 +328,7 @@ function loadDb() {
   db.walk = cleanWalk(db.walk);
   db.work = cleanWork(db.work);
   db.mouse = { ...MOUSE_DEFAULTS, ...db.mouse };
-  db.sleep = { ...SLEEP_DEFAULTS, ...db.sleep };
+  db.sleep = { ...SLEEP_DEFAULTS, ...db.sleep, ignoreGlobalInput: db.sleep?.ignoreGlobalInput === true };
   db.outfit = { ...OUTFIT_DEFAULTS, ...db.outfit, time: { ...OUTFIT_DEFAULTS.time, ...db.outfit?.time }, weather: { ...OUTFIT_DEFAULTS.weather, ...db.outfit?.weather } };
   return db;
 }
@@ -1351,7 +1352,8 @@ function buildToml(db, previewId, period = currentPeriod(), quietGreet = "", own
 }
 
 function writePack(db, previewId, quietGreet) {
-  if (measureTempos(db)) saveDb(db);
+  const migrated=migratePeekClip(db);
+  if (measureTempos(db)||migrated) saveDb(db);
   import_node_fs.mkdirSync(CLIPS, { recursive: true });
   import_node_fs.writeFileSync(import_node_path.join(STUDIO, "animpack.toml"), buildToml(db, previewId, undefined, quietGreet));
   syncCharAddons(db, previewId, quietGreet);
@@ -1467,21 +1469,18 @@ function copyAnimsFrom(targetId, sourceId) {
 
 // ── smooth dances ───────────────────────────────────────────────────────────
 // A dance state with `start`/`end` (an intro and an outro, like the built-in dance_in / dance_out)
-// replays them between two dances: she seems to stop, stand idle and start again. And a variant
-// that is a `blend` (a loop paced by the music's bpm) never finishes, so the dance never changes.
-// "Smooth dances" takes both out of the character's own dance states — each line it touches is kept
-// as a comment with a marker, so turning the option off puts the pack back as it was — and gives
-// the states a crossfade and a switch interval. A built-in pack cannot be edited: there the add-on
-// replaces the dance states that have studio dances with ones made of those dances alone.
+// replays them between two dances. Native BPM blends may be the only usable dance variant,
+// particularly in Astra 0.2.9. Never remove them or native entry/exit clips. Smooth only bands
+// with an active Studio dance, and always undo markers from older versions before applying.
 var SMOOTH_MARK = "# anim-studio smooth: ";
 var SMOOTH_ADD = "   # anim-studio smooth";
 
-function smoothDanceText(text, on, reroll = [20, 35]) {
+function smoothDanceText(text, on, reroll = [20, 35], activeBands = []) {
   // undo first: the pack as it was, then smooth it again if asked
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const lines = text.split(/\r?\n/).filter((l) => !l.endsWith(SMOOTH_ADD)).map((l) => (l.startsWith(SMOOTH_MARK) ? l.slice(SMOOTH_MARK.length) : l));
   if (!on) return lines.join(eol);
-  for (const band of BANDS) {
+  for (const band of BANDS.filter((b) => activeBands.includes(b))) {
     const name = `dance_${band}`;
     const at = lines.findIndex((l) => l.trim() === `[states.${name}]`);
     if (at < 0) continue;
@@ -1492,20 +1491,9 @@ function smoothDanceText(text, on, reroll = [20, 35]) {
     for (let i = at + 1; i < end; i++) {
       const l = lines[i];
       if (isTable(l)) break; // the state's own keys end at its first sub-table
-      if (/^\s*(start|end)\s*=/.test(l)) lines[i] = SMOOTH_MARK + l;
       // her own interval gives way to the studio's, which lets the longest dance finish
       if (/^\s*reroll_secs\s*=/.test(l)) lines[i] = SMOOTH_MARK + l;
       if (/^\s*fade\s*=/.test(l)) hasFade = true;
-    }
-    // a `blend` variant: the whole [[...variants]] block goes
-    for (let i = at + 1; i < end; i++) {
-      if (lines[i].trim() !== `[[states.${name}.variants]]`) continue;
-      let j = i + 1;
-      while (j < end && !isTable(lines[j])) j++;
-      if (lines.slice(i + 1, j).some((l) => /^\s*blend\s*=/.test(l))) {
-        for (let k = i; k < j; k++) if (lines[k].trim() && !lines[k].trim().startsWith("#")) lines[k] = SMOOTH_MARK + lines[k];
-      }
-      i = j - 1;
     }
     const add = [];
     add.push(`reroll_secs = [${reroll[0]}, ${reroll[1]}]${SMOOTH_ADD}`);
@@ -1515,21 +1503,16 @@ function smoothDanceText(text, on, reroll = [20, 35]) {
   return lines.join(eol);
 }
 
-// A built-in pack: the dance states of the bands that have studio dances, made of those alone.
-// Only edges to states the add-on itself declares — the engine checks an add-on on its own too.
+// A built-in pack: extend only the bands that have studio dances. Native variants and edges
+// (including BPM transitions to bands with no Studio dance) belong to the base pack.
 function smoothDanceAddon(now, reroll, sync) {
   const L = [];
   const bands = BANDS.filter((b) => now.some((a) => a.music?.[b]));
   for (const band of bands) {
     const st = `dance_${band}`;
-    L.push(`[states.${st}]`, 'merge = "replace"', 'pick = "random"', `reroll_secs = [${reroll[0]}, ${reroll[1]}]`, "fade = 0.9");
+    L.push(`[states.${st}]`, 'merge = "extend"', 'pick = "random"', `reroll_secs = [${reroll[0]}, ${reroll[1]}]`, "fade = 0.9");
     for (const a of now.filter((x) => x.music?.[band])) L.push(...danceVariant(st, a, band, sync));
-    for (const other of bands) {
-      if (other !== band) L.push(`[[states.${st}.transitions]]`, `on = "music_${other}"`, `to = "dance_${other}"`, "cut = true");
-    }
-    L.push(`[[states.${st}.transitions]]`, 'on = "music_stop"', 'to = "idle"',
-      `[[states.${st}.transitions]]`, 'on = "dragged"', 'to = "drag"',
-      `[[states.${st}.transitions]]`, 'on = "idle_timeout"', 'to = "idle"', "");
+    L.push("");
   }
   return L;
 }
@@ -1666,14 +1649,14 @@ function makeOwnPack(charId = activeCharacter()) {
   const c = readCharacter(charId);
   const pack = packOf(c);
   if (c.kind !== "vrm" || !pack.startsWith("builtin:")) throw new Error("У этого персонажа уже свой набор анимаций");
-  const base = unretire(builtinPackText(pack));
+  const base = builtinPackText(pack);
   const stem = (charId.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "character") + "-anims";
   let id = stem;
   for (let n = 2; import_node_fs.existsSync(import_node_path.join(PACK_ROOT, "animpacks", id)); n++) id = `${stem}-${n}`;
   const text = `# ${c.name}: its own copy of Astra's built-in pack "${pack}", made by Anim Studio. Every clip is\n`
     + `# taken from the built-in pack by reference (${pack}/<clip>), so it plays exactly the same; the studio's\n`
     + `# animations can be added to it.\n\n`
-    + base.replace(/^(\s*file\s*=\s*")clips\//gm, `$1${pack}/`)
+    + unretire(base.replace(/^(\s*file\s*=\s*")clips\//gm, `$1${pack}/`))
       .replace(/^(\[animpack\][\s\S]*?^name\s*=\s*)"[^"]*"/m, `$1${tomlStr(c.name + " (Anim Studio)")}\nuid = ${tomlStr("local:" + id)}`);
   const dir = import_node_path.join(PACK_ROOT, "animpacks", id);
   import_node_fs.mkdirSync(dir, { recursive: true });
@@ -1819,6 +1802,7 @@ function baseToml(anims, text) {
 function withBaseFx(text, anims, previewId = "", walkMade = {}, workKinds = [], sleepOn = false, workAnimations = {}) {
   let t = text;
   const b = t.indexOf(FX_BEGIN), end = t.indexOf(FX_END);
+  const previousOwned = b>=0&&end>b ? declaredNames(t.slice(b,end),"effects") : [];
   if ((b<0)!==(end<0) || b>=0 && (end<b || t.indexOf(FX_BEGIN,b+FX_BEGIN.length)>=0 || t.indexOf(FX_END,end+FX_END.length)>=0))
     throw new Error("Anim Studio effect block is incomplete; original pack not changed");
   if (b >= 0) {
@@ -1840,20 +1824,35 @@ function withBaseFx(text, anims, previewId = "", walkMade = {}, workKinds = [], 
   const natives=anims.filter(a=>FX_ICONS[a.fx]||fxFace(a)).map(a=>`as_fx_${a.id}`);
   if(!hub&&fxRows.length&&plan.reason)throw new Error(plan.reason+"; original pack not changed");
   const names=[...natives,...job.names,...nap.names];
+  // Legacy orphaned Studio links may remain after a user deleted an older block.
+  // A defined native effect (even one using an as_* name) is never removed.
+  const ownedRefs=(effect)=>{
+    const region=effectRegion(t,effect);
+    const dangling=region?(readWithArray(t.slice(region.from,region.until))?.names||[]).filter(n=>/^(as_fx_|as_work_|as_sleep_)|^as_headphones$/.test(n)&&!effectRegion(t,n)):[];
+    return [...new Set([...previousOwned,...dangling])];
+  };
+
   let generated=plan.rows.join("\n");
   if(hub){
     if(generated)generated=withNames(generated,hub,[],names);
-    else t=withNames(t,hub,["as_fx_",`${WORK_STATE}_`,"as_headphones","as_sleep_"],names);
+    else t=withNames(t,hub,[],names,ownedRefs(hub));
     const wh=workHub(t);
-    if(wh&&wh!==hub)t=withNames(t,wh,[`${WORK_STATE}_`],job.names);
+    if(wh&&wh!==hub)t=withNames(t,wh,[],job.names,ownedRefs(wh));
   }
   if(!hub&&b<0&&!anims.some(a=>a.base)&&!walkMade.walks?.length&&!walkMade.peek&&!nap.rows.length&&!job.rows.length)return "";
-  const rows=[...imported,...walkToml(walkMade,t),...job.rows,...nap.rows,...(hub?fxRows:[])];
+  const rows=[...imported,...walkToml(walkMade,t+"\n"+imported.join("\n"),anims),...job.rows,...nap.rows,...(hub?fxRows:[])];
   if(generated)rows.unshift(generated);
   // A user may have hand-edited an older generated effect outside its marker.
   // Reject duplicate tables, rather than making the whole VRM pack invalid.
   const seenEffects=new Set();for(const m of rows.join("\n").matchAll(/^\[effects\.([\w-]+)\][ \t]*$/gm)){const n=m[1];if(seenEffects.has(n)||effectRegion(t,n))throw new Error(`Effect already defined outside studio block: ${n}`);seenEffects.add(n);}
   if(hub)for(const n of names)if(!seenEffects.has(n))throw new Error(`Missing studio effect definition: ${n}`);
+  for(const kind of ["states","clips","props"]){
+    const namesInNative=new Set(declaredNames(t,kind)),seen=new Set();
+    for(const n of declaredNames(rows.join("\n"),kind)){
+      if(seen.has(n)||namesInNative.has(n))throw new Error(`Duplicate generated ${kind} name: ${n}; original pack not changed`);
+      seen.add(n);
+    }
+  }
   if(rows.length)t=`${t.replace(/\n+$/,"\n")}\n${FX_BEGIN}\n${rows.join("\n")}\n${FX_END}\n`;
   return t;
 }
@@ -1946,8 +1945,11 @@ function writeBaseFx(db, previewId) {
     try {
       const text = import_node_fs.readFileSync(f, "utf8");
       const mine = anims.filter((a) => !who.every((id) => skipped(a, id)));
-      const next = unretire(smoothDanceText(withBaseFx(text, mine, previewId, walkMade, workKinds, db.sleep.on,db.work.animations) || text, db.smoothDance !== false,
-        danceReroll(db, mine.filter((a) => atTime(a, currentPeriod())))));
+      const active = mine.filter((a) => a.enabled && atTime(a, currentPeriod()));
+      const activeBands = BANDS.filter((band) => active.some((a) => a.music?.[band]));
+      const walkForPack=walkMade.peek&&walkMade.peekSource&&!mine.some(a=>a.id===walkMade.peekSource)?{...walkMade,peek:0}:walkMade;
+      const next = unretire(smoothDanceText(withBaseFx(text, mine, previewId, walkForPack, workKinds, db.sleep.on,db.work.animations) || text, db.smoothDance !== false,
+        danceReroll(db, active), activeBands));
       const root = import_node_path.dirname(f);
       // her clips first, so the pack never names a file that is not there yet
       const clipDir = import_node_path.join(root, ...BASE_DIR.split("/"));
@@ -2190,6 +2192,8 @@ public class AI {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out P p);
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(P p);
+  [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int k);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc p, IntPtr l);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
@@ -2200,8 +2204,12 @@ public class AI {
       return true; }, IntPtr.Zero);
     return best;
   }
-}
+ }
 '@
+$lastInput = New-Object AI+L; $lastInput.cb = 8; [AI]::GetLastInputInfo([ref]$lastInput) | Out-Null
+$lastTick = $lastInput.t
+$wasLeft = (([AI]::GetAsyncKeyState(1) -band 0x8000) -ne 0)
+$lastInputX = $null; $lastInputY = $null
 while ($true) {
   $l = New-Object AI+L; $l.cb = 8; [AI]::GetLastInputInfo([ref]$l) | Out-Null
   $idle = ([uint32]([Environment]::TickCount -band 0xFFFFFFFF) - $l.t) -band 0xFFFFFFFF
@@ -2210,20 +2218,34 @@ while ($true) {
   $av = Get-Process astra-avatar-engine -ErrorAction SilentlyContinue | Select-Object -First 1
   $h = if ($av) { [AI]::Find([uint32]$av.Id) } else { [IntPtr]::Zero }
   $r = New-Object AI+R; if ($h -ne [IntPtr]::Zero) { [AI]::GetWindowRect($h, [ref]$r) | Out-Null }
-  $path = 0; $turns = 0; $over = 0; $px = $null; $py = 0; $dx0 = 0
+  $path = 0; $turns = 0; $over = 0; $direct = 0; $px = $null; $py = 0; $dx0 = 0
   for ($i = 0; $i -lt 20; $i++) {
     $p = New-Object AI+P; [AI]::GetCursorPos([ref]$p) | Out-Null
+    $left = (([AI]::GetAsyncKeyState(1) -band 0x8000) -ne 0)
+    if ($left -and -not $wasLeft -and $av) {
+      $hitPid = [uint32]0; [AI]::GetWindowThreadProcessId([AI]::WindowFromPoint($p), [ref]$hitPid) | Out-Null
+      if ($hitPid -eq [uint32]$av.Id) { $direct = 1 }
+    }
+    $wasLeft = $left
+    $sample = New-Object AI+L; $sample.cb = 8
+    if ([AI]::GetLastInputInfo([ref]$sample) -and $sample.t -ne $lastTick) {
+      $lastTick = $sample.t
+      $samplePid = [uint32]0; [AI]::GetWindowThreadProcessId([AI]::GetForegroundWindow(), [ref]$samplePid) | Out-Null
+      $appName = (Get-Process -Id $samplePid -ErrorAction SilentlyContinue).ProcessName
+      if ($appName -match '^astra(?:[-_]ui|[-_]desktop)?$' -and $null -ne $lastInputX -and $p.X -eq $lastInputX -and $p.Y -eq $lastInputY) { $direct = 1 }
+    }
     if ($null -ne $px) {
       $dx = $p.X - $px; $path += [Math]::Abs($dx) + [Math]::Abs($p.Y - $py)
       if ([Math]::Abs($dx) -gt 15) { if ($dx0 -ne 0 -and [Math]::Sign($dx) -ne [Math]::Sign($dx0)) { $turns++ }; $dx0 = $dx }
     }
+    $lastInputX = $p.X; $lastInputY = $p.Y
     $px = $p.X; $py = $p.Y
     if ($p.X -ge $r.L -and $p.X -lt $r.Ri -and $p.Y -ge $r.T -and $p.Y -lt $r.B -and $r.Ri -gt $r.L) { $over++ }
     Start-Sleep -Milliseconds 100
   }
-  [Console]::Out.WriteLine("$idle|$n|$path|$turns|$over"); [Console]::Out.Flush()
+  [Console]::Out.WriteLine("$idle|$n|$path|$turns|$over|$direct"); [Console]::Out.Flush()
 }`;
-var activity = { idleSec: 0, proc: "", seen: false, path: 0, turns: 0, over: 0 };
+var activity = { idleSec: 0, proc: "", seen: false, path: 0, turns: 0, over: 0, directAt: 0 };
 
 function startWatch(ctx) {
   const child = import_node_child_process.spawn("powershell.exe",
@@ -2237,10 +2259,10 @@ function startWatch(ctx) {
     const lines = buf.split(/\r?\n/);
     buf = lines.pop();
     for (const line of lines) {
-      const [idleStr, proc = "", path, turns, over] = line.trim().split("|");
+      const [idleStr, proc = "", path, turns, over, direct] = line.trim().split("|");
       const idleSec = Number(idleStr) / 1000;
       if (!Number.isFinite(idleSec)) continue;
-      activity = { idleSec, proc: proc.toLowerCase(), seen: true, path: Number(path) || 0, turns: Number(turns) || 0, over: Number(over) || 0 };
+      activity = { idleSec, proc: proc.toLowerCase(), seen: true, path: Number(path) || 0, turns: Number(turns) || 0, over: Number(over) || 0, directAt: direct === "1" ? Date.now() : activity.directAt };
       lifeTick(ctx).catch(() => {});
       walkTick(ctx).catch(() => {});
       mouseTick(ctx).catch(() => {});
@@ -2257,7 +2279,7 @@ function startWatch(ctx) {
 var TIME_SWITCH_IDLE_SEC = 60;
 
 async function timeTick() {
-  if (avatarBusy) return;
+  if (avatarBusy || dozing.on || peekInProgress() || !standing()) return;
   const db = loadDb();
   const now = currentPeriod();
   const was = packPeriod();
@@ -2379,7 +2401,7 @@ var pick = (a) => a[Math.floor(Math.random() * a.length)];
 var minutes = (lo, hi) => (lo + Math.random() * (hi - lo)) * 60000;
 
 async function lifeReact(ctx, cfg, phrase, state) {
-  if (posing()||workLockActive()) return;  // a task owns the avatar
+  if (posing()||workLockActive()||dozing.on||peekInProgress()||!standing()) return;  // native or studio activity owns the avatar
   const words = LIFE_PHRASES[ctx.language === "ru" ? "ru" : "en"];
   if (phrase && cfg.voice) await ctx.fireTrigger("anim_say", { text: pick(words[phrase]) }).catch(() => {});
   // in work mode she sits and types — standing up for a stretch would break that
@@ -2393,7 +2415,7 @@ async function lifeReact(ctx, cfg, phrase, state) {
 }
 
 async function lifeTick(ctx) {
-  if (posing()) return;  // she is posing for stickers
+  if (posing() || dozing.on || peekInProgress() || !standing()) return;  // never interrupt native sleep/hiding/interaction
   const cfg = loadDb().life;
   if (!cfg.on) return;
   const { idleSec, proc } = activity;
@@ -2450,7 +2472,46 @@ async function lifeTick(ctx) {
 var BUILTIN_WALK = "builtin";
 var BUILTIN_FILE = "walk_builtin.glb";
 var WALK_DEFAULTS = { on: true, styles: [{ id: BUILTIN_WALK, flip: false }], peek: "", every: [3, 8], pace: 1 };
-var PEEK_STATE = "as_peek", PEEK_FILE = "peek.vrma";
+// Private walker assets are never an imported animation named "peek".
+var PEEK_STATE = "as_animstudio_walk_peek", PEEK_FILE = "_animstudio_walk_peek.vrma";
+const PEEK_MARK="# anim-studio private walk-peek";
+function reservedName(stem,taken){let n=stem;while(taken.has(n))n+="_auto";return n;}
+function declaredNames(text,kind){
+  if(kind==="states"||kind==="effects")return [...text.matchAll(new RegExp(`^[ \\t]*\\[${kind}\\.([\\w-]+)\\][ \\t]*(?:#[^\\r\\n]*)?$`,"gm"))].map(m=>m[1]);
+  const result=[];
+  for(const m of text.matchAll(new RegExp(`^[ \\t]*\\[\\[${kind}\\]\\][ \\t]*(?:#[^\\r\\n]*)?$`,"gm"))){
+    const from=m.index+m[0].length,end=text.slice(from).search(/^[ \t]*\[\[?[\w"'_-]/m);
+    const n=characterValue(text.slice(from,end<0?text.length:from+end),"name");if(n)result.push(n);
+  }
+  return result;
+}
+// Proven old collision: version <=1.6.6 wrote the walker clip to clips/peek.vrma.
+// Rebuild only a registered import at exactly that path from its saved original.
+// Keep the previous bytes if they differ; never overwrite the user's original.
+function migratePeekClip(db){
+  if(!db.walk||db.walk.peekStorageVersion===2)return false;
+  for(const a of db.anims.filter(x=>clipFileOf(x)==="peek.vrma")){
+    const orig=import_node_path.join(ORIG,a.file),dest=import_node_path.join(CLIPS,"peek.vrma");
+    if(!import_node_fs.existsSync(orig))throw new Error("Cannot restore imported peek.vrma: original file missing");
+    if(import_node_fs.existsSync(dest)){
+      const backup=import_node_path.join(ORIG,"peek.vrma.before-1.6.6");
+      if(!import_node_fs.existsSync(backup))import_node_fs.copyFileSync(dest,backup);
+    }
+    writeClipFile(a);
+  }
+  db.walk.peekStorageVersion=2;return true;
+}
+function peekStateOf(text,sourceId=""){
+  const b=text.indexOf(FX_BEGIN),e=text.indexOf(FX_END);
+  if(b<0||e<=b)return "";
+  const block=text.slice(b,e);
+  const m=/^# anim-studio private walk-peek: ([\w-]+)\r?\n[ \t]*\[states\.([\w-]+)\]/m.exec(block);
+  if(!m||sourceId&&m[1]!==sourceId)return "";
+  const state=m[2],clip=stateClipOf(block,state);
+  if(!clip)return "";
+  const matching=[...block.matchAll(/^\[\[clips\]\]\s*\r?\n((?:(?![ \t]*\[).*\r?\n?)*)/gm)].filter(x=>characterValue(x[1],"name")===clip);
+  return matching.length===1&&characterValue(matching[0][1],"file")===`${BASE_DIR}/${PEEK_FILE}`?state:"";
+}
 var walkState = (id, dir) => `as_walk_${id}_${dir}`;
 var walkFile = (id, dir) => `walk_${id}_${dir}.vrma`;
 // metres per second a typical in-place walk steps at; her window height ≈ 2 m of the scene
@@ -2516,7 +2577,7 @@ function writeWalkClips(db) {
     const raw = rawVrma({ ...look, inplace: true });
     const d = decodeVrma(raw).end || 1;
     import_node_fs.writeFileSync(import_node_path.join(CLIPS, PEEK_FILE), vrmaEdit(raw, { rise: PEEK_RISE.map(([t, y]) => [t * d, y]) }));
-    made.peek = PEEK_SPEED;
+    made.peek = PEEK_SPEED; made.peekSource=look.id;
   }
   return made;
 }
@@ -2552,7 +2613,7 @@ function walkHeading(b) {
 }
 
 // rows for her own pack: a looping state for each style and side, a peek that goes back to idle
-function walkToml(made = {}, text) {
+function walkToml(made = {}, text, reservedAnims = []) {
   const L = [];
   const has = (st) => new RegExp(`^\\[states\\.${st}\\]`, "m").test(text);
   const add = (st, clip, file, loop, speed, extra = []) => {
@@ -2569,7 +2630,17 @@ function walkToml(made = {}, text) {
       else add(walkState(id, dir), `asw_${id}_${dir}`, walkFile(id, dir), true, speed);
     }
   }
-  if (made.peek) add(PEEK_STATE, "asw_peek", PEEK_FILE, false, made.peek);
+  if (made.peek) {
+    const taken=new Set([...declaredNames(text,"states"),...L.join("\n").matchAll(/^\[states\.([\w-]+)\]/gm)].map(x=>typeof x==="string"?x:x[1]));
+    for(const a of reservedAnims)taken.add("as_"+a.id);
+    const state=reservedName(PEEK_STATE,taken);
+    const clips=new Set(declaredNames(text+"\n"+L.join("\n"),"clips"));
+    const clip=reservedName("asw_animstudio_walk_peek",clips);
+    const pos=L.length;add(state,clip,PEEK_FILE,false,made.peek);
+    // A comment in our own marked block identifies which selected clip was applied.
+    const at=L.findIndex((line,i)=>i>=pos&&line===`[states.${state}]`);
+    L.splice(at,0,`${PEEK_MARK}: ${made.peekSource||"unknown"}`);
+  }
   return L;
 }
 
@@ -2693,15 +2764,26 @@ function avatarState() {
   return out;
 }
 
+// The 0.2.9 host has its own sleep, hiding, waiting and movement states.
+ // Never take them over with an automatic idle action; the engine owns those transitions.
+function nativeBusyState(state) {
+  return /^(?:as_|native_)?(?:animstudio_)?(?:auto_)?(?:sleep|sleeping|doze|dozing|nap|peek|peeking|hide|hiding|hidden|wait|waiting|away|afk|walk|walking|stroll|move|moving|drag|dragged|dragging|sit|sitting|talk|talking|speak|speaking|speech|pet|petting|petted|action|work|star|follow)(?:[_-]|$)/i.test(state);
+}
 function standing(s = avatarState(), now = Date.now()) {
-  if (/^sit/.test(s.state) || s.state.startsWith(WORK_STATE)) return false;
+  if (nativeBusyState(s.state) || s.state.startsWith(WORK_STATE) || s.state.startsWith("as_")) return false;
   // music on (Astra says so again every half a minute or so): she dances; and not straight after it
   if (s.music && now - s.music < 120000) return false;
   if (/^(dance|listen)/.test(s.state) && now - s.at < 120000) return false;
   return true;
 }
 
-var walk = { busy: false, next: 0 };
+var walk = { busy: false, next: 0, peekUntil: 0 };
+function peekInProgress(now=Date.now()){return walk.peekUntil>now;}
+function appliedPeekState(db){
+  const f=basePackFile();
+  if(!f||fxWriteIssues.has(f))return "";
+  try{return peekStateOf(import_node_fs.readFileSync(f,"utf8"),db.walk.peek);}catch{return "";}
+}
 
 // One walk to a side with room: `side` forces one ("left"/"right"), else the side with more room;
 // `id` forces a style, else a random one. The window speeds up and slows down over EASE_S, and she
@@ -2766,14 +2848,18 @@ async function walkPlace() {
 
 async function walkAct(ctx, what, id) {
   if (posing()) return;  // she is posing for stickers
-  if (walk.busy || avatarBusy) return { ok: false, note: "busy" };
+  if (walk.busy || avatarBusy || peekInProgress() || dozing.on) return { ok: false, note: "busy" };
   walk.busy = true;
   try {
     const db = loadDb();
     if (what === "peek") {
-      if (!walkSource(db, db.walk.peek)) return { ok: false, note: "no peek animation" };
-      await ctx.fireTrigger("anim_play", { state: PEEK_STATE });
-      return { ok: true };
+      const source=walkSource(db,db.walk.peek);
+      if(!db.walk.on||!source)return {ok:false,note:"no peek animation"};
+      const state=appliedPeekState(db);
+      if(!state)return {ok:false,note:"peek_pending"};
+      await ctx.fireTrigger("anim_play",{state});
+      walk.peekUntil=Date.now()+Math.max(1000,Math.min(120000,((Number(source.duration)||3)/PEEK_SPEED)*1000+500));
+      return {ok:true,state};
     }
     if (!walkStyles(db).length) return { ok: false, note: "no walk animation" };
     return await walkOnce(ctx, db, what === "left" || what === "right" ? what : "", id);
@@ -2785,7 +2871,7 @@ async function walkAct(ctx, what, id) {
 async function walkTick(ctx) {
   const db = loadDb();
   const w = db.walk;
-  if (!w.on || walk.busy || avatarBusy || dozing.on) return;
+  if (!w.on || walk.busy || avatarBusy || dozing.on || peekInProgress()) return;
   const now = Date.now();
   const [lo, hi] = w.every;
   if (!walk.next) walk.next = now + minutes(lo, hi);
@@ -2939,10 +3025,10 @@ function effectRegion(t,effect) {
   const from=head.index+head[0].length,next=t.slice(from).search(/^[ \t]*\[\[?[\w"'_-]/m);
   return {from,until:next<0?t.length:from+next};
 }
-function withNames(t, effect, ours, names) {
+function withNames(t, effect, ours, names, exactOwned = []) {
   const r=effectRegion(t,effect);if(!r)return t;
   let table=t.slice(r.from,r.until);
-  const w=readWithArray(table), kept=(w?.names||[]).filter(n=>!ours.some(p=>n.startsWith(p)));
+  const w=readWithArray(table), kept=(w?.names||[]).filter(n=>!exactOwned.includes(n)&&!ours.some(p=>n.startsWith(p)));
   const all=[...kept,...new Set(names.filter(n=>!kept.includes(n)))];
   if(w&&w.names.length===all.length&&w.names.every((n,i)=>n===all[i]))return t;
   const nl=t.includes("\r\n")?"\r\n":"\n";
@@ -3081,7 +3167,7 @@ function playableNow(db, state) {
 async function mouseTick(ctx) {
   if (posing()) return;  // she is posing for stickers
   const db = loadDb(), m = db.mouse;
-  if (!m.on || walk.busy || avatarBusy || dozing.on || workLockActive() || GAMES.has(activity.proc)) return;
+  if (!m.on || walk.busy || avatarBusy || dozing.on || peekInProgress() || workLockActive() || GAMES.has(activity.proc)) return;
   const now = Date.now();
   // over her window for most of the 2 s: count it up; a shake is a long path that turns back often
   mouse.nearSec = activity.over >= 16 ? mouse.nearSec + 2 : 0;
@@ -3102,7 +3188,7 @@ async function mouseTick(ctx) {
 // She yawns and dozes off standing — eyes closed, Z z z over her head — in a state of her own,
 // `as_sleep`, written into her pack: her idle's clip, her yawn on the way in and her stretch on the
 // way out when her pack has them. Music does not wake her; Astra's work and any input do.
-var SLEEP_DEFAULTS = { on: true, from: 23, to: 6, after: 5 };
+var SLEEP_DEFAULTS = { on: true, from: 23, to: 6, after: 5, ignoreGlobalInput: false };
 var SLEEP_STATE = "as_sleep";
 // Importing an animation named Sleep also creates as_sleep; use a distinct
 // auto-sleep state in that case so the add-on cannot override it. Preserve
@@ -3113,7 +3199,8 @@ function sleepStateFor(anims) {
   let state="as_animstudio_auto_sleep";while(ids.has(state))state+="_auto";
   return state;
 }
-var dozing = { on: false, manualUntil: 0 };
+var dozing = { on: false, manualUntil: 0, started: 0, scheduled: false, character: "", state: "", mark: null };
+let sleepTickBusy=false,lastDirectWake=0;
 
 // the clip a state of her pack plays first ("" when she has no such state)
 function stateClipOf(text, st) {
@@ -3182,34 +3269,60 @@ function sleepDiagnostic(db,ctx) {
     return {status:"ready",state:target};
   }catch(e){return {status:"blocked",issue:String(e.message||e)};}
 }
+// Reads only new transition metadata; do not replay old log entries on restart/rotation.
+function sleepLogWake(d) {
+  try {
+    const mark=d.mark, next=logMark();d.mark=next;
+    if(!mark||!next||mark.log!==next.log||next.start<mark.start)return false;
+    const n=Math.min(next.start-mark.start,65536);if(!n)return false;
+    const fd=import_node_fs.openSync(next.log,"r");
+    try {const buf=Buffer.alloc(n);import_node_fs.readSync(fd,buf,0,n,next.start-n);return directEngineWake(buf.toString("utf8"));}finally{import_node_fs.closeSync(fd);}
+  }catch{return false;}
+}
+function clearDozing(){
+  dozing={on:false,manualUntil:0,started:0,scheduled:false,character:"",state:"",mark:null};
+  life.away=false;
+}
 async function cueSleep(ctx,manual=false) {
   const db=loadDb(),check=sleepDiagnostic(db,ctx);
   if(check.status!=="ready")throw new Error(`Sleep unavailable: ${check.status}; enable sleep, Apply and create animation commands if necessary. ${check.issue||""}`);
-  if(posing()||walk.busy||avatarBusy||GAMES.has(activity.proc)||avatarState().state.startsWith(WORK_STATE))throw new Error("Avatar is busy");
-  await ctx.fireTrigger("anim_play",{state:check.state});
-  dozing={on:true,manualUntil:manual?Date.now()+6500:0};
+  if(posing()||walk.busy||peekInProgress()||avatarBusy||GAMES.has(activity.proc)||avatarState().state.startsWith(WORK_STATE))throw new Error("Avatar is busy");
+  if(dozing.on)return true;
+  const now=Date.now(), character=activeCharacter(), mark=logMark();
+  // Reserve before dispatch so the 2s sampler cannot start a duplicate.
+  dozing={on:true,started:now,scheduled:nightNow(db.sleep),manualUntil:manual?now+6500:0,character,state:check.state,mark};
+  try{await ctx.fireTrigger("anim_play",{state:check.state});}
+  catch(e){clearDozing();throw e;}
   return true;
 }
 
-function nightNow(s, h = new Date().getHours()) {
-  return s.from > s.to ? h >= s.from || h < s.to : h >= s.from && h < s.to;
-}
+function nightNow(s, h = new Date().getHours()) {return inSleepHours(s,h);}
 
 async function sleepTick(ctx) {
-  if (posing()||workLockActive()) return;  // she is posing for stickers
-  const db = loadDb(), s = db.sleep;
-  if (dozing.on) {
-    if (activity.idleSec >= 3 || Date.now()<dozing.manualUntil) return;
-    // something was touched: she wakes (unless Astra's work already took her)
-    dozing.on = false;
-    if (avatarState().state.startsWith(WORK_STATE)) return;
-    await ctx.fireTrigger("anim_play", { state: "idle" }).catch(() => {});
-    return;
-  }
-  if (!s.on || !nightNow(s) || walk.busy || avatarBusy || activity.idleSec < s.after * 60) return;
-  if (GAMES.has(activity.proc) || !standing()) return;
-  if(sleepDiagnostic(db,ctx).status!=="ready")return;
-  await cueSleep(ctx).catch(()=>{});
+  if(sleepTickBusy)return;
+  sleepTickBusy=true;
+  try{
+    const db=loadDb(),s=db.sleep;
+    if(dozing.on){
+      // Never reset an avatar in a different character or an independently started motion.
+      if(dozing.character!==activeCharacter()){clearDozing();return;}
+      const observed=avatarState(),nativeDirect=sleepLogWake(dozing),now=Date.now();
+      const foreign=observed.state!==dozing.state && !!observed.at && observed.at>dozing.started;
+      if(foreign||workLockActive()||observed.state.startsWith(WORK_STATE)){lastDirectWake=now;clearDozing();return;}
+      if(posing()||avatarBusy)return;
+      const why=sleepWakeReason(s,dozing,{now,hour:new Date().getHours(),idleSec:activity.idleSec,directAt:activity.directAt,nativeDirect,work:false});
+      if(!why)return;
+      // Release only the sleep we requested; any native work/drag transition takes precedence.
+      if(why==="direct"||why==="work")lastDirectWake=now;
+      clearDozing();
+      await ctx.fireTrigger("anim_play",{state:"idle"}).catch(()=>{});
+      return;
+    }
+    if(posing()||workLockActive()||!s.on||!nightNow(s)||walk.busy||peekInProgress()||avatarBusy||activity.idleSec<s.after*60)return;
+    if(GAMES.has(activity.proc)||!standing()||(s.ignoreGlobalInput&&Date.now()-lastDirectWake<s.after*60000))return;
+    if(sleepDiagnostic(db,ctx).status!=="ready")return;
+    await cueSleep(ctx).catch(()=>{});
+  }finally{sleepTickBusy=false;}
 }
 
 // ── following actual Astra work on the existing daemon log ──
@@ -3885,6 +3998,7 @@ export const app = plugin({
         const db = loadDb();
         const patch = p.patch || {};
         if ("on" in patch) db.sleep.on = !!patch.on;
+        if ("ignoreGlobalInput" in patch) db.sleep.ignoreGlobalInput = patch.ignoreGlobalInput === true;
         for (const k of ["from", "to"]) if (k in patch) db.sleep[k] = Math.max(0, Math.min(23, Math.round(Number(patch[k]) || 0)));
         if ("after" in patch) db.sleep.after = Math.max(1, Math.min(120, Math.round(Number(patch.after) || 5)));
         saveDb(db);
@@ -4032,6 +4146,7 @@ export const app = plugin({
         const db = loadDb();
         ensureAttached(db); // include first-time attached character's local FX pack
         writePack(db);
+        const f=basePackFile();if(f&&fxWriteIssues.has(f))return {ok:false,note:fxWriteIssues.get(f)};
         return restartAvatar();
       })),
       // Astra's commands only cue the states of her own pack, never an add-on's (CUE_STATE_UNKNOWN), so
@@ -4075,5 +4190,5 @@ export const app = plugin({
   healthCheck: () => ({ healthy: true, status: "ok" })
 });
 // for test/*.test.mjs
-export const internals = { compileScene:(p,s)=>compileScene(p,s,{glbAdder,writeGlb,readGlb}),cleanSceneSpec,createCommunityLibrary,makeCommunityShare,makeCommunityCollection,parseCommunityCatalog,validateCommunityVrma,boundedCommunityFetch,editorCreate, editorCreateInfo, validatePoseCreate, poseToVrma:(p)=>poseToVrma(p,{glbAdder,writeGlb}), POSE_BONES, POSE_FACES, workDiagnostic,workBody,workSourceClip,freshWork,reduceWorkChunk,consumeWorkLog,ownedWorkState,allowedWorkStart,cueWorkTest,workTick,WORK_STATUS_FILE, motionSourceUrl, MOTION_SOURCES, prepareFxHub,fxCanUse,sleepDiagnostic,cueSleep,readWithArray, replacePackAtomic, fxDiagnostic, catalogMeta,catalogView,catalogMigrate,catalogState,importStarter,guessCategory,STARTER_CATALOG,STARTER_ASSETS,editorModel, characterValue, readBlob, putBlob, repairRetired, inspectFile, unityAnims, buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, zzzEffectOf, mouseChoice, addonFor, copyAnimsFrom, syncCharAddons, loadDb, saveDb, writePack, importFile };
+export const internals = { compileScene:(p,s)=>compileScene(p,s,{glbAdder,writeGlb,readGlb}),cleanSceneSpec,createCommunityLibrary,makeCommunityShare,makeCommunityCollection,parseCommunityCatalog,validateCommunityVrma,boundedCommunityFetch,editorCreate, editorCreateInfo, validatePoseCreate, poseToVrma:(p)=>poseToVrma(p,{glbAdder,writeGlb}), POSE_BONES, POSE_FACES, workDiagnostic,workBody,workSourceClip,freshWork,reduceWorkChunk,consumeWorkLog,ownedWorkState,allowedWorkStart,cueWorkTest,workTick,WORK_STATUS_FILE, motionSourceUrl, MOTION_SOURCES, prepareFxHub,fxCanUse,sleepDiagnostic,cueSleep,readWithArray, replacePackAtomic, fxDiagnostic, catalogMeta,catalogView,catalogMigrate,catalogState,importStarter,guessCategory,STARTER_CATALOG,STARTER_ASSETS,editorModel, characterValue, readBlob, putBlob, repairRetired, inspectFile, unityAnims, buildToml, fxToml, withBaseFx, smoothDanceText, periodOf, timeMatters, fbxToVrma, vrmaEdit, vrmaInfo, readGlb, readAccessor, LIFE_PHRASES, modelAliases, weatherKind, danceBpm, danceVariant, danceReroll, bandRate, writeGlb, glbAdder, walkToml, writeWalkClips, cleanWalk, walkHeading, avatarState, standing, BUILTIN_WALK, workToml, workKindOf, workHub, withNames, writeWorkProps, cleanWork, sleepToml, nightNow, sleepWakeReason,directEngineWake,peekStateOf,migratePeekClip,appliedPeekState,walkAct,zzzEffectOf, mouseChoice, addonFor, copyAnimsFrom, syncCharAddons, loadDb, saveDb, writePack, importFile };
 if (require.main === module) app.run();
